@@ -1,0 +1,27 @@
+# Licencias de terceros
+
+Criterio del proyecto: solo se incorporan dependencias, modelos y sonidos cuya licencia permita uso comercial y redistribución.
+
+## Dependencias directas actuales
+
+| Componente | Uso | Licencia |
+| --- | --- | --- |
+| Tauri 2, tauri-plugin-dialog | Aplicación de escritorio | MIT / Apache-2.0 |
+| rusqlite + SQLite (incluido) | Base de datos del proyecto | MIT / dominio público |
+| serde, serde_json | Serialización | MIT / Apache-2.0 |
+| uuid | Identificadores | MIT / Apache-2.0 |
+| flate2 | Compresión de versiones | MIT / Apache-2.0 |
+| sha2, hex | Hash de medios | MIT / Apache-2.0 |
+| thiserror | Errores | MIT / Apache-2.0 |
+| proptest, tempfile | Solo pruebas | MIT / Apache-2.0 |
+| React, React DOM | Interfaz | MIT |
+| @tauri-apps/api | Puente IPC | MIT / Apache-2.0 |
+| lucide-react | Iconos | ISC |
+| @fontsource (Inter, Cormorant Garamond, JetBrains Mono) | Fuentes | SIL OFL 1.1 |
+| Vite, Vitest, Testing Library, TypeScript | Solo desarrollo | MIT / Apache-2.0 |
+
+## Excluidos por licencia (decisión del 29/11/2026)
+
+MusicGen (pesos CC BY-NC 4.0), modelos de Essentia (CC BY-NC-SA), MuScriptor (CC BY-NC), checkpoints RoFormer con licencia NC, Rubber Band (GPL sin licencia comercial), MuseScore y LilyPond como bibliotecas enlazadas (GPL).
+
+Antes de cada versión publicada se generará un inventario completo automático (SBOM) de todas las dependencias transitivas.
