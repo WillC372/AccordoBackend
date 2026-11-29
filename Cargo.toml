@@ -8,11 +8,17 @@ edition = "2024"
 rust-version = "1.85"
 authors = ["ACCORDO contributors"]
 license = "LicenseRef-ACCORDO-Pending"
-repository = "https://github.com/OWNER/accordo"
+repository = "https://github.com/WillC372/accordo"
 
 [workspace.dependencies]
 accordo-domain = { path = "crates/accordo-domain" }
 accordo-store = { path = "crates/accordo-store" }
+accordo-audio = { path = "crates/accordo-audio" }
+symphonia = { version = "0.5", default-features = false, features = ["wav", "flac", "mp3", "ogg", "vorbis", "pcm", "aiff"] }
+cpal = "0.15"
+rubato = "0.15"
+arc-swap = "1"
+hound = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

@@ -1,0 +1,21 @@
+[package]
+name = "accordo-audio"
+description = "Motor de audio de ACCORDO: decodificación, remuestreo, mezcla y salida en tiempo real."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+symphonia.workspace = true
+cpal.workspace = true
+rubato.workspace = true
+arc-swap.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+hound.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
