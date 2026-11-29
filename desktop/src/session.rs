@@ -47,6 +47,12 @@ impl From<AudioError> for ApiError {
     }
 }
 
+impl From<accordo_interop::InteropError> for ApiError {
+    fn from(e: accordo_interop::InteropError) -> Self {
+        Self::new(e.code(), e.to_string())
+    }
+}
+
 impl From<DomainError> for ApiError {
     fn from(e: DomainError) -> Self {
         Self::new(e.code(), e.to_string())
@@ -775,6 +781,100 @@ impl Session {
         })
     }
 
+    /// Importa un MIDI como pistas nuevas (una sola acción deshacible).
+    /// Reemplaza tempo, compases y tonalidad por los del archivo.
+    pub fn import_midi(&mut self, path: &Path) -> ApiResult<ProjectView> {
+        let bytes = fs::read(path).map_err(StoreError::from)?;
+        if bytes.len() > 16 * 1024 * 1024 {
+            return Err(ApiError::new(
+                "interop.too_large",
+                "MIDI file larger than 16 MB",
+            ));
+        }
+        let imported = accordo_interop::import_midi(&bytes)?;
+        let source = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let o = self.current_mut()?;
+        let p = &o.project;
+        let mut commands = Vec::new();
+        for c in p.tempo.changes().iter().filter(|c| c.at.0 != 0) {
+            commands.push(Command::RemoveTempo { at: c.at });
+        }
+        for c in p.meter.changes().iter().filter(|c| c.bar != 0) {
+            commands.push(Command::RemoveMeter { bar: c.bar });
+        }
+        for c in p.keys.changes().iter().filter(|c| c.at.0 != 0) {
+            commands.push(Command::RemoveKey { at: c.at });
+        }
+        for c in &imported.tempo {
+            commands.push(Command::SetTempo {
+                at: c.at,
+                bpm: c.bpm,
+            });
+        }
+        for c in &imported.meter {
+            commands.push(Command::SetMeter {
+                bar: c.bar,
+                signature: c.signature,
+            });
+        }
+        for c in &imported.keys {
+            commands.push(Command::SetKey { change: *c });
+        }
+        let base = p.tracks.len();
+        for (i, mut t) in imported.tracks.into_iter().enumerate() {
+            t.color = ((base + i) % 8) as u8;
+            commands.push(Command::AddRights {
+                record: RightsRecord {
+                    id: Uuid::new_v4(),
+                    subject: RightsSubject::Track(t.id),
+                    layer: RightsLayer::Composition,
+                    status: RightsStatus::Unknown,
+                    attribution: None,
+                    source: source.clone(),
+                    notes: None,
+                },
+            });
+            commands.push(Command::AddTrack {
+                index: base + i,
+                track: Box::new(t),
+            });
+        }
+        o.history.execute(
+            &mut o.project,
+            Command::Batch {
+                label: "cmd.import_midi".into(),
+                commands,
+            },
+        )?;
+        self.sync_audio();
+        self.view()
+    }
+
+    /// Exporta las pistas de instrumento a MIDI estándar.
+    pub fn export_midi(&self, path: &Path) -> ApiResult<()> {
+        let bytes = accordo_interop::export_midi(&self.current()?.project)?;
+        let tmp = path.with_extension("mid.partial");
+        fs::write(&tmp, bytes).map_err(StoreError::from)?;
+        fs::rename(&tmp, path).map_err(StoreError::from)?;
+        Ok(())
+    }
+
+    /// Renderiza la mezcla completa (audio y notas) a WAV de 24 bits. Devuelve los segundos.
+    pub fn export_wav(&mut self, path: &Path) -> ApiResult<f64> {
+        let o = self
+            .open
+            .as_ref()
+            .ok_or_else(|| ApiError::new("session.no_project", "no project is open"))?;
+        let rate = o.project.sample_rate;
+        let graph = build_graph(&o.project, o.pkg.root(), rate, &mut self.buffers);
+        if graph.length() == 0 {
+            return Err(ApiError::new("export.empty", "nothing to export"));
+        }
+        let out = graph.render_all();
+        accordo_interop::write_wav(path, &out.left, &out.right, rate)?;
+        Ok(out.frames() as f64 / rate as f64)
+    }
+
     /// Picos de forma de onda de un medio: memoria → `cache/` → cálculo.
     pub fn asset_peaks(&mut self, asset_id: Uuid) -> ApiResult<PeaksView> {
         let o = self.current()?;
@@ -1178,6 +1278,52 @@ mod tests {
         assert_eq!(timbre_for("andean.charango"), Timbre::Pluck);
         assert_eq!(timbre_for("strings.violin"), Timbre::Bowed);
         assert_eq!(timbre_for("keys.piano"), Timbre::Keys);
+    }
+
+    #[test]
+    fn midi_roundtrip_and_wav_export() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Intercambio").unwrap();
+        let v = s.add_instrument_track("andean.charango").unwrap();
+        let track = v.tracks[0].id;
+        let note = accordo_domain::NoteEvent::new(
+            accordo_domain::Tick(0),
+            accordo_domain::Tick(960),
+            accordo_domain::SpelledPitch::new(Step::E, 0, 5).unwrap(),
+        )
+        .unwrap();
+        s.execute(Command::InsertNote { track, note }).unwrap();
+        let mid = dir.path().join("x.mid");
+        s.export_midi(&mid).unwrap();
+        let wav = dir.path().join("x.wav");
+        let secs = s.export_wav(&wav).unwrap();
+        assert!(secs > 0.5 && secs < 1.0, "{secs}");
+        assert!(hound::WavReader::open(&wav).unwrap().duration() > 0);
+        // Importar en otro proyecto: una sola acción deshacible.
+        s.create_project(dir.path(), "Destino").unwrap();
+        assert_eq!(
+            s.export_wav(&dir.path().join("vacio.wav"))
+                .unwrap_err()
+                .code,
+            "export.empty"
+        );
+        let v = s.import_midi(&mid).unwrap();
+        assert_eq!(v.tracks.len(), 1);
+        assert_eq!(v.tracks[0].note_count, 1);
+        assert_eq!(
+            v.rights.len(),
+            1,
+            "procedencia del MIDI registrada como desconocida"
+        );
+        assert_eq!(v.undo_label.as_deref(), Some("cmd.import_midi"));
+        let v = s.undo().unwrap();
+        assert!(v.tracks.is_empty() && v.rights.is_empty());
+        let bad = dir.path().join("malo.mid");
+        fs::write(&bad, b"no").unwrap();
+        assert_eq!(
+            s.import_midi(&bad).unwrap_err().code,
+            "interop.invalid_midi"
+        );
     }
 
     #[test]

@@ -169,6 +169,21 @@ fn score_view(state: State<'_, Shared>, track_id: Uuid) -> ApiResult<session::Sc
 }
 
 #[tauri::command]
+async fn import_midi(state: State<'_, Shared>, path: String) -> ApiResult<ProjectView> {
+    lock(&state)?.import_midi(&PathBuf::from(path))
+}
+
+#[tauri::command]
+async fn export_midi(state: State<'_, Shared>, path: String) -> ApiResult<()> {
+    lock(&state)?.export_midi(&PathBuf::from(path))
+}
+
+#[tauri::command]
+async fn export_wav(state: State<'_, Shared>, path: String) -> ApiResult<f64> {
+    lock(&state)?.export_wav(&PathBuf::from(path))
+}
+
+#[tauri::command]
 fn audio_transport(state: State<'_, Shared>) -> ApiResult<TransportView> {
     lock(&state)?.transport()
 }
@@ -229,6 +244,9 @@ pub fn run() {
             instrument_catalog,
             add_instrument_track,
             score_view,
+            import_midi,
+            export_midi,
+            export_wav,
             recent_projects,
             forget_recent,
         ])
