@@ -233,6 +233,26 @@ fn cancel_recording(state: State<'_, Shared>) -> ApiResult<()> {
 }
 
 #[tauri::command]
+fn suggest_chords(
+    state: State<'_, Shared>,
+    track_id: Uuid,
+    per_bar: u8,
+) -> ApiResult<session::HarmonyView> {
+    lock(&state)?.suggest_chords(track_id, per_bar)
+}
+
+#[tauri::command]
+fn apply_accompaniment(
+    state: State<'_, Shared>,
+    track_id: Uuid,
+    chords: Vec<session::ChordPick>,
+    instrument_id: String,
+    style: accordo_analysis::harmony::Style,
+) -> ApiResult<ProjectView> {
+    lock(&state)?.apply_accompaniment(track_id, &chords, &instrument_id, style)
+}
+
+#[tauri::command]
 fn practice_report(
     state: State<'_, Shared>,
     track_id: Uuid,
@@ -364,6 +384,8 @@ pub fn run() {
             add_instrument_track,
             score_view,
             practice_report,
+            suggest_chords,
+            apply_accompaniment,
             transcribe_clip,
             separate_clip,
             start_recording,

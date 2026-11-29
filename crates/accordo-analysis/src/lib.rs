@@ -6,6 +6,7 @@
 //! certezas. Funcionan bien con música tonal y pulso estable; pierden
 //! precisión con modulaciones frecuentes, rubato o música atonal.
 
+pub mod harmony;
 pub mod practice;
 
 use std::sync::Arc;

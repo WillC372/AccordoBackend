@@ -283,7 +283,7 @@ impl Mode {
         }
     }
 
-    fn is_minor_type(self) -> bool {
+    pub fn is_minor_type(self) -> bool {
         matches!(
             self,
             Mode::Minor | Mode::Dorian | Mode::Phrygian | Mode::Locrian

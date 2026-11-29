@@ -312,6 +312,23 @@ pub struct TranscriptionResult {
     pub note_count: usize,
 }
 
+/// Armonización sugerida: un acorde por segmento y las 7 opciones diatónicas de cada uno.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarmonyView {
+    pub chords: Vec<accordo_analysis::harmony::ChordChoice>,
+    pub options: Vec<Vec<accordo_analysis::harmony::ChordChoice>>,
+}
+
+/// Acorde elegido por el usuario para un segmento.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChordPick {
+    pub start: u64,
+    pub end: u64,
+    pub degree: u8,
+}
+
 /// Rejilla de cuantización de la transcripción: semicorchea.
 pub const TRANSCRIPTION_GRID: u64 = accordo_domain::PPQ as u64 / 4;
 
@@ -1136,6 +1153,105 @@ impl Session {
     }
 
     /// Partitura de una pista de instrumento.
+    /// Sugiere acordes (algorítmicamente) para la melodía de una parte.
+    pub fn suggest_chords(&self, track_id: Uuid, per_bar: u8) -> ApiResult<HarmonyView> {
+        let o = self.current()?;
+        let track = o.project.track(track_id)?;
+        let part = track
+            .part
+            .as_ref()
+            .ok_or(DomainError::TrackHasNoPart(track_id))?;
+        let p = &o.project;
+        let chords = accordo_analysis::harmony::harmonize(part, &p.keys, &p.meter, per_bar);
+        let options = chords
+            .iter()
+            .map(|c| {
+                let key = p.keys.key_at(c.start);
+                (0..7)
+                    .map(|d| accordo_analysis::harmony::chord_choice(key, d, c.start, c.end))
+                    .collect()
+            })
+            .collect();
+        Ok(HarmonyView { chords, options })
+    }
+
+    /// Crea una pista de acompañamiento con los acordes elegidos (una acción deshacible).
+    pub fn apply_accompaniment(
+        &mut self,
+        melody: Uuid,
+        chords: &[ChordPick],
+        instrument_id: &str,
+        style: accordo_analysis::harmony::Style,
+    ) -> ApiResult<ProjectView> {
+        let def = accordo_domain::instruments::instrument(instrument_id).ok_or_else(|| {
+            ApiError::new(
+                "session.unknown_instrument",
+                format!("unknown instrument {instrument_id}"),
+            )
+        })?;
+        if chords.is_empty() || chords.iter().any(|c| c.degree > 6 || c.end <= c.start) {
+            return Err(ApiError::new("harmony.invalid", "invalid chord list"));
+        }
+        let o = self.current_mut()?;
+        let melody_name = o.project.track(melody)?.name.clone();
+        let p = &o.project;
+        let choices: Vec<_> = chords
+            .iter()
+            .map(|c| {
+                accordo_analysis::harmony::chord_choice(
+                    p.keys.key_at(Tick(c.start)),
+                    c.degree,
+                    Tick(c.start),
+                    Tick(c.end),
+                )
+            })
+            .collect();
+        let mut part = def.new_part();
+        let notes = accordo_analysis::harmony::accompaniment(
+            &choices,
+            &p.keys,
+            &p.meter,
+            style,
+            def.low,
+            def.high,
+            part.staves.len() > 1,
+        );
+        for n in notes {
+            part.insert_note(n);
+        }
+        let mut track = Track::new_instrument(format!("Acompañamiento ({})", def.name_es), part);
+        track.color = (p.tracks.len() % 8) as u8;
+        let track_id = track.id;
+        let index = p.tracks.len();
+        o.history.execute(
+            &mut o.project,
+            Command::Batch {
+                label: "cmd.accompaniment".into(),
+                commands: vec![
+                    Command::AddTrack {
+                        index,
+                        track: Box::new(track),
+                    },
+                    Command::AddRights {
+                        record: RightsRecord {
+                            id: Uuid::new_v4(),
+                            subject: RightsSubject::Track(track_id),
+                            layer: RightsLayer::Arrangement,
+                            status: RightsStatus::Original,
+                            attribution: None,
+                            source: None,
+                            notes: Some(format!(
+                                "Acompañamiento generado algorítmicamente por ACCORDO a partir de «{melody_name}»; la melodía conserva sus propios derechos"
+                            )),
+                        },
+                    },
+                ],
+            },
+        )?;
+        self.sync_audio();
+        self.view()
+    }
+
     /// Informe de estudio (módulo Aprender) de una parte.
     pub fn practice_report(
         &self,
@@ -2270,6 +2386,75 @@ mod tests {
             (out.peak() - 0.25 * std::f32::consts::FRAC_1_SQRT_2).abs() < 0.01,
             "{}",
             out.peak()
+        );
+    }
+
+    #[test]
+    fn suggests_chords_and_creates_accompaniment() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Armonía").unwrap();
+        let v = s.add_instrument_track("strings.violin").unwrap();
+        let track = v.tracks[0].id;
+        let key = accordo_domain::KeySignature::new(0, accordo_domain::Mode::Major).unwrap();
+        for (i, m) in [60u8, 64, 67, 64, 65, 69, 72, 69, 62, 67, 71, 74, 72]
+            .iter()
+            .enumerate()
+        {
+            let dur = if i == 12 { 3840 } else { 960 };
+            let n = accordo_domain::NoteEvent::new(
+                Tick(i as u64 * 960),
+                Tick(dur),
+                SpelledPitch::spell_midi(*m, key),
+            )
+            .unwrap();
+            s.execute(Command::InsertNote { track, note: n }).unwrap();
+        }
+        let h = s.suggest_chords(track, 1).unwrap();
+        let romans: Vec<&str> = h.chords.iter().map(|c| c.roman.as_str()).collect();
+        assert_eq!(romans, ["I", "IV", "V", "I"]);
+        assert_eq!(h.options[2].len(), 7);
+        // El usuario cambia el segundo acorde por ii y elige bajo y acorde.
+        let mut picks: Vec<ChordPick> = h
+            .chords
+            .iter()
+            .map(|c| ChordPick {
+                start: c.start.0,
+                end: c.end.0,
+                degree: c.degree,
+            })
+            .collect();
+        picks[1].degree = 1;
+        let v = s
+            .apply_accompaniment(
+                track,
+                &picks,
+                "keys.piano",
+                accordo_analysis::harmony::Style::BassChord,
+            )
+            .unwrap();
+        assert_eq!(v.tracks.len(), 2);
+        assert_eq!(v.tracks[1].name, "Acompañamiento (Piano)");
+        assert_eq!(v.undo_label.as_deref(), Some("cmd.accompaniment"));
+        let notes = s.score_view(v.tracks[1].id).unwrap().notes;
+        // Compás 2 (ii = Re menor): bajo Re y acordes con Re-Fa-La.
+        let bar2: Vec<u8> = notes
+            .iter()
+            .filter(|n| (3840..7680).contains(&n.start.0))
+            .map(|n| n.pitch.midi() % 12)
+            .collect();
+        assert!(bar2.iter().all(|pc| [2, 5, 9].contains(pc)), "{bar2:?}");
+        assert!(v.rights.iter().any(|r| r.layer == RightsLayer::Arrangement));
+        assert_eq!(s.undo().unwrap().tracks.len(), 1);
+        assert_eq!(
+            s.apply_accompaniment(
+                track,
+                &[],
+                "keys.piano",
+                accordo_analysis::harmony::Style::Sustained
+            )
+            .unwrap_err()
+            .code,
+            "harmony.invalid"
         );
     }
 
