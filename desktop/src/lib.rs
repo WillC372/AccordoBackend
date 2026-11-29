@@ -188,6 +188,26 @@ async fn transcribe_clip(
     lock(&state)?.apply_transcription(&job, &notes?, &instrument_id)
 }
 
+/// Separa un clip en voz y acompañamiento (Spleeter) sin bloquear la sesión.
+#[tauri::command]
+async fn separate_clip(
+    state: State<'_, Shared>,
+    track_id: Uuid,
+    clip_id: Uuid,
+) -> ApiResult<ProjectView> {
+    let job = lock(&state)?.prepare_separation(track_id, clip_id)?;
+    let (job, stems) = tauri::async_runtime::spawn_blocking(move || {
+        let stems = job.run();
+        (job, stems)
+    })
+    .await
+    .map_err(|e| ApiError {
+        code: "ai.model".into(),
+        message: e.to_string(),
+    })?;
+    lock(&state)?.apply_separation(&job, stems?)
+}
+
 #[tauri::command]
 fn practice_report(
     state: State<'_, Shared>,
@@ -321,6 +341,7 @@ pub fn run() {
             score_view,
             practice_report,
             transcribe_clip,
+            separate_clip,
             import_midi,
             export_midi,
             import_score,

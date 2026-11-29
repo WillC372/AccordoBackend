@@ -1,6 +1,7 @@
 //! Modelos de IA locales de ACCORDO. Todo se ejecuta en la CPU del equipo,
 //! sin red, con [tract](https://github.com/sonos/tract) (MIT/Apache-2.0).
 
+pub mod separate;
 pub mod transcribe;
 
 #[derive(Debug, thiserror::Error)]

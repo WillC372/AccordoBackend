@@ -223,6 +223,25 @@ pub struct Session {
     peaks: HashMap<String, Arc<Peaks>>,
     /// Modelo de transcripción, cargado la primera vez que se usa.
     transcriber: Option<Arc<accordo_ai::transcribe::Transcriber>>,
+    /// Modelo de separación, cargado la primera vez que se usa.
+    separator: Option<Arc<accordo_ai::separate::Separator>>,
+}
+
+/// Separación de un clip, preparada con la sesión bloqueada y ejecutada sin bloquearla.
+pub struct SeparationJob {
+    project_id: Uuid,
+    track: Uuid,
+    audio: AudioBuffer,
+    start_frame: u64,
+    source: accordo_domain::AssetRef,
+    track_name: String,
+    separator: Arc<accordo_ai::separate::Separator>,
+}
+
+impl SeparationJob {
+    pub fn run(&self) -> ApiResult<accordo_ai::separate::Stems> {
+        Ok(self.separator.separate(&self.audio, &mut |_| true)?)
+    }
 }
 
 /// Trabajo de transcripción preparado con la sesión bloqueada y ejecutado sin
@@ -531,6 +550,7 @@ impl Session {
             buffers: HashMap::new(),
             peaks: HashMap::new(),
             transcriber: None,
+            separator: None,
         }
     }
 
@@ -1314,6 +1334,127 @@ impl Session {
         })
     }
 
+    /// Prepara la separación en voz y acompañamiento de un clip.
+    pub fn prepare_separation(&mut self, track: Uuid, clip: Uuid) -> ApiResult<SeparationJob> {
+        let (c, source, audio, _) = self.clip_segment(track, clip)?;
+        let o = self.current()?;
+        let track_name = o.project.track(track)?.name.clone();
+        let project_id = o.project.id;
+        let separator = match &self.separator {
+            Some(s) => s.clone(),
+            None => {
+                let s = Arc::new(accordo_ai::separate::Separator::new()?);
+                self.separator = Some(s.clone());
+                s
+            }
+        };
+        Ok(SeparationJob {
+            project_id,
+            track,
+            audio,
+            start_frame: c.start_frame,
+            source,
+            track_name,
+            separator,
+        })
+    }
+
+    /// Añade voz y acompañamiento como dos pistas de audio nuevas alineadas
+    /// con el clip, silencia la pista original y copia sus derechos (una acción).
+    pub fn apply_separation(
+        &mut self,
+        job: &SeparationJob,
+        stems: accordo_ai::separate::Stems,
+    ) -> ApiResult<ProjectView> {
+        let o = self.current_mut()?;
+        if o.project.id != job.project_id {
+            return Err(ApiError::new("session.project_changed", "project changed"));
+        }
+        let root = o.pkg.root().to_path_buf();
+        let project_rate = o.project.sample_rate as u64;
+        let mut commands = Vec::new();
+        let mut buffers = Vec::new();
+        let base = o.project.tracks.len();
+        for (i, (label, stem)) in [
+            ("Voz", stems.vocals),
+            ("Acompañamiento", stems.accompaniment),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let tmp = root
+                .join("cache")
+                .join(format!("sep-{}.wav", Uuid::new_v4().simple()));
+            accordo_interop::write_wav(&tmp, &stem.left, &stem.right, stem.sample_rate)?;
+            let imported = o.pkg.import_media(&tmp);
+            let _ = fs::remove_file(&tmp);
+            let mut asset = imported?;
+            asset.original_name = format!("{label} de {}", job.source.original_name);
+            asset.sample_rate = Some(stem.sample_rate);
+            asset.channels = Some(2);
+            asset.frames = Some(stem.frames() as u64);
+            let mut track = Track::new_audio(format!("{label} ({})", job.track_name));
+            track.color = ((base + i) % 8) as u8;
+            track.clips.push(Clip {
+                id: Uuid::new_v4(),
+                asset_id: asset.id,
+                start_frame: job.start_frame,
+                source_offset_frame: 0,
+                length_frames: (stem.frames() as u64 * project_rate)
+                    .div_ceil(stem.sample_rate as u64),
+                gain_db: 0.0,
+            });
+            for r in o
+                .project
+                .rights
+                .iter()
+                .filter(|r| r.subject == RightsSubject::Asset(job.source.id))
+            {
+                commands.push(Command::AddRights {
+                    record: RightsRecord {
+                        id: Uuid::new_v4(),
+                        subject: RightsSubject::Asset(asset.id),
+                        notes: Some(format!(
+                            "Separado con Spleeter de «{}»",
+                            job.source.original_name
+                        )),
+                        ..r.clone()
+                    },
+                });
+            }
+            buffers.push((asset.sha256.clone(), stem));
+            commands.push(Command::AddAsset { asset });
+            commands.push(Command::AddTrack {
+                index: base + i,
+                track: Box::new(track),
+            });
+        }
+        if let Ok(t) = o.project.track(job.track) {
+            commands.push(Command::SetTrackMix {
+                id: job.track,
+                mix: accordo_domain::TrackMix {
+                    volume_db: t.volume_db,
+                    pan: t.pan,
+                    mute: true,
+                    solo: t.solo,
+                },
+            });
+        }
+        o.history.execute(
+            &mut o.project,
+            Command::Batch {
+                label: "cmd.separate".into(),
+                commands,
+            },
+        )?;
+        for (sha, b) in buffers {
+            let rate = b.sample_rate;
+            self.buffers.insert((sha, rate), Arc::new(b));
+        }
+        self.sync_audio();
+        self.view()
+    }
+
     /// Añade el resultado como pista nueva de `instrument_id` (una acción deshacible).
     pub fn apply_transcription(
         &mut self,
@@ -1880,6 +2021,58 @@ mod tests {
         }));
         let v = s.undo().unwrap();
         assert_eq!(v.tracks.len(), 1);
+    }
+
+    #[test]
+    fn separates_clip_into_vocals_and_accompaniment_tracks() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Separación").unwrap();
+        let wav = dir.path().join("Mezcla.wav");
+        write_melody(
+            &wav,
+            44_100,
+            &[(0.2, 2.5, 57), (0.2, 2.5, 61), (0.2, 2.5, 64)],
+            3.0,
+        );
+        let v = s.import_audio(&wav).unwrap();
+        let (track, clip) = (v.tracks[0].id, v.tracks[0].clips[0].id);
+        let job = s.prepare_separation(track, clip).unwrap();
+        let stems = job.run().unwrap();
+        assert_eq!(stems.vocals.frames(), 3 * 44_100);
+        let v = s.apply_separation(&job, stems).unwrap();
+        assert_eq!(v.tracks.len(), 3);
+        assert!(v.tracks[0].mute, "la pista original queda silenciada");
+        assert_eq!(v.tracks[1].name, "Voz (Mezcla)");
+        assert_eq!(v.tracks[2].name, "Acompañamiento (Mezcla)");
+        assert_eq!(v.tracks[1].clips[0].length_frames, 3 * 48_000);
+        // Derechos de la grabación copiados a los dos medios nuevos.
+        assert_eq!(v.rights.len(), 3);
+        assert!(
+            v.rights
+                .iter()
+                .filter(|r| r.notes.as_deref().is_some_and(|n| n.contains("Spleeter")))
+                .count()
+                == 2
+        );
+        assert_eq!(v.undo_label.as_deref(), Some("cmd.separate"));
+        // El acompañamiento (acorde sin voz) se lleva casi toda la energía.
+        let o = s.open.as_ref().unwrap();
+        let peak = |i: usize| {
+            let a = o.project.tracks[i].clips[0].asset_id;
+            let asset = o.project.assets.iter().find(|x| x.id == a).unwrap();
+            accordo_audio::decode_file(o.pkg.root().join(&asset.relative_path))
+                .unwrap()
+                .peak()
+        };
+        assert!(
+            peak(2) > 4.0 * peak(1),
+            "voz {} acompañamiento {}",
+            peak(1),
+            peak(2)
+        );
+        let v = s.undo().unwrap();
+        assert_eq!(v.tracks.len(), 1);
+        assert!(!v.tracks[0].mute);
     }
 
     #[test]
