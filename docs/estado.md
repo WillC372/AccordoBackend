@@ -18,10 +18,12 @@ Este documento es la referencia honesta de qué funciona. Si algo no aparece com
 | Autoguardado y recuperación | Completo | Cada 15 s si hay cambios; se ofrece al reabrir tras un cierre inesperado | Prueba de "cierre inesperado" en la sesión |
 | Copias de seguridad rotativas | Completo | Últimas 10 antes de cada guardado | Prueba de rotación y restauración |
 | Proyectos recientes | Completo | Marca los que ya no existen | Prueba en la sesión y verificación manual |
-| Interfaz: bienvenida y espacio de proyecto | Parcial | Crear/abrir, propiedades musicales, créditos, derechos, versiones, atajos (Ctrl+N/O/S/Z/Y) | 6 pruebas de UI con IPC **simulado**; verificación manual de la app real en Linux |
+| Interfaz: bienvenida y espacio de proyecto | Parcial | Crear/abrir, propiedades musicales, pistas de audio, transporte, créditos, derechos, versiones, atajos (Ctrl+N/O/S/Z/Y, Espacio) | 7 pruebas de UI con IPC **simulado**; verificación manual de la app real en Linux |
 | Sistema de diseño | Completo (base) | Tokens oscuro/claro con contraste AA verificado; fuentes OFL incluidas | 52 pruebas de contraste |
 | Tema claro | Parcial | Tokens listos; falta el selector en Configuración | — |
-| Reproducción de audio | Pendiente | Motor de audio (cpal) — siguiente entregable de la Fase 1 | — |
+| Importación de audio | Completo | WAV, FLAC, MP3, OGG/Vorbis y AIFF; se valida decodificando antes de copiar; límite de 3 h; la grabación queda como «procedencia desconocida» hasta clasificarla | Pruebas con archivos generados y con archivos falsos |
+| Reproducción de audio | Completo (básica) | Motor en tiempo real sin bloqueos; remuestreo a la frecuencia del dispositivo; mezcla con volumen, silencio y solo; transporte con reproducir, pausa, detener y barra espaciadora | Pruebas de mezcla al sample; verificación real: tono de 440 Hz reproducido por la app y grabado desde un dispositivo virtual midió 439,6 Hz con el nivel esperado |
+| Reclasificar derechos | Completo | Cambio de estado deshacible desde la lista de derechos | Prueba de dominio y verificación manual |
 | Instalador Windows | Preparado, sin verificar | Configuración MSI/NSIS y CI en `windows-latest` | **No se ha ejecutado aún**: requiere subir el repositorio a GitHub |
 | Importación, partitura, multipista, IA | Pendiente | Fases 2 a 6 del plan | — |
 
@@ -34,6 +36,11 @@ Este documento es la referencia honesta de qué funciona. Si algo no aparece com
 | macOS | No | No |
 
 ## Limitaciones conocidas
+
+- El audio se decodifica completo en memoria (unos 23 MB por minuto estéreo a 48 kHz). La lectura en streaming desde disco llegará con el editor multipista (Fase 2).
+- La primera vez que se pulsa Reproducir se abre el dispositivo y se prepara el audio, lo que puede tardar un momento con archivos largos.
+- Aún no hay selector de dispositivo de audio ni de tamaño de búfer: se usa la salida predeterminada de Windows (WASAPI compartido). ASIO y modo exclusivo llegarán en la Fase 2.
+- Importar un archivo largo bloquea otras acciones del proyecto mientras se decodifica (la interfaz sigue respondiendo).
 
 - Guardar reescribe todas las tablas del proyecto en una transacción. Es seguro, pero será lento con proyectos de decenas de miles de notas; se optimizará con guardado incremental antes de la Fase 3.
 - Los tipos TypeScript del contrato IPC se mantienen a mano (`apps/desktop/src/lib/api.ts`); se generarán desde Rust más adelante.

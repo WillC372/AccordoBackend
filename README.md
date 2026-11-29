@@ -25,6 +25,7 @@ accordo/
 │  └─ src-tauri/          Comandos IPC y sesión (Rust)
 ├─ crates/
 │  ├─ accordo-domain/     Modelo musical: tiempo, alturas, proyecto, derechos, deshacer
+│  ├─ accordo-audio/      Decodificación, remuestreo, mezcla y salida en tiempo real
 │  └─ accordo-store/      Formato .accordo: SQLite + medios, versiones, recuperación
 ├─ packages/design-tokens/ Colores, tipografía y espaciado (fuente única)
 ├─ docs/                  Documentación en español

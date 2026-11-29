@@ -13,7 +13,11 @@ Criterio del proyecto: solo se incorporan dependencias, modelos y sonidos cuya l
 | flate2 | Compresión de versiones | MIT / Apache-2.0 |
 | sha2, hex | Hash de medios | MIT / Apache-2.0 |
 | thiserror | Errores | MIT / Apache-2.0 |
-| proptest, tempfile | Solo pruebas | MIT / Apache-2.0 |
+| Symphonia 0.5 | Decodificación de audio | MPL-2.0 |
+| cpal 0.15 | Salida de audio (WASAPI, ALSA, CoreAudio) | Apache-2.0 |
+| rubato 0.15 | Remuestreo | MIT |
+| arc-swap | Intercambio atómico del grafo de mezcla | MIT / Apache-2.0 |
+| proptest, tempfile, hound | Solo pruebas | MIT / Apache-2.0 |
 | React, React DOM | Interfaz | MIT |
 | @tauri-apps/api | Puente IPC | MIT / Apache-2.0 |
 | lucide-react | Iconos | ISC |
