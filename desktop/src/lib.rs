@@ -1,0 +1,174 @@
+//! Capa de composición de la aplicación de escritorio: expone la sesión a la
+//! interfaz mediante comandos IPC tipados y lanza el autoguardado.
+
+pub mod session;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use accordo_domain::Command;
+use accordo_store::VersionInfo;
+use serde::Serialize;
+use session::{ApiError, ApiResult, OpenResult, ProjectView, RecentProject, Session};
+use tauri::{Manager, State};
+use uuid::Uuid;
+
+/// Intervalo de autoguardado (RF-PRJ-02: pérdida máxima de 30 s).
+const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(15);
+
+type Shared = Arc<Mutex<Session>>;
+
+fn lock<'a>(state: &'a State<'_, Shared>) -> ApiResult<std::sync::MutexGuard<'a, Session>> {
+    state.lock().map_err(|_| ApiError {
+        code: "session.poisoned".into(),
+        message: "internal state lock poisoned".into(),
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppInfo {
+    version: &'static str,
+    os: &'static str,
+    arch: &'static str,
+}
+
+#[tauri::command]
+fn app_info() -> AppInfo {
+    AppInfo {
+        version: env!("CARGO_PKG_VERSION"),
+        os: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+    }
+}
+
+#[tauri::command]
+fn create_project(
+    state: State<'_, Shared>,
+    parent_dir: String,
+    title: String,
+) -> ApiResult<ProjectView> {
+    lock(&state)?.create_project(&PathBuf::from(parent_dir), &title)
+}
+
+#[tauri::command]
+fn open_project(state: State<'_, Shared>, path: String) -> ApiResult<OpenResult> {
+    lock(&state)?.open_project(&PathBuf::from(path))
+}
+
+#[tauri::command]
+fn apply_recovery(state: State<'_, Shared>) -> ApiResult<ProjectView> {
+    lock(&state)?.apply_recovery()
+}
+
+#[tauri::command]
+fn discard_recovery(state: State<'_, Shared>) -> ApiResult<()> {
+    lock(&state)?.discard_recovery()
+}
+
+#[tauri::command]
+fn close_project(state: State<'_, Shared>) -> ApiResult<()> {
+    lock(&state)?.close_project()
+}
+
+#[tauri::command]
+fn current_project(state: State<'_, Shared>) -> ApiResult<Option<ProjectView>> {
+    lock(&state)?.project_view()
+}
+
+#[tauri::command]
+fn execute(state: State<'_, Shared>, command: Command) -> ApiResult<ProjectView> {
+    lock(&state)?.execute(command)
+}
+
+#[tauri::command]
+fn undo(state: State<'_, Shared>) -> ApiResult<ProjectView> {
+    lock(&state)?.undo()
+}
+
+#[tauri::command]
+fn redo(state: State<'_, Shared>) -> ApiResult<ProjectView> {
+    lock(&state)?.redo()
+}
+
+#[tauri::command]
+fn save_project(state: State<'_, Shared>) -> ApiResult<ProjectView> {
+    lock(&state)?.save()
+}
+
+#[tauri::command]
+fn create_version(state: State<'_, Shared>, name: String) -> ApiResult<VersionInfo> {
+    lock(&state)?.create_version(&name)
+}
+
+#[tauri::command]
+fn list_versions(state: State<'_, Shared>) -> ApiResult<Vec<VersionInfo>> {
+    lock(&state)?.list_versions()
+}
+
+#[tauri::command]
+fn restore_version(state: State<'_, Shared>, id: Uuid) -> ApiResult<ProjectView> {
+    lock(&state)?.restore_version(id)
+}
+
+#[tauri::command]
+fn export_check(
+    state: State<'_, Shared>,
+    purpose: accordo_domain::ExportPurpose,
+) -> ApiResult<accordo_domain::ExportDecision> {
+    lock(&state)?.export_check(purpose)
+}
+
+#[tauri::command]
+fn recent_projects(state: State<'_, Shared>) -> ApiResult<Vec<RecentProject>> {
+    Ok(lock(&state)?.recent_projects())
+}
+
+#[tauri::command]
+fn forget_recent(state: State<'_, Shared>, path: String) -> ApiResult<()> {
+    lock(&state)?.forget_recent(&path)
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            let shared: Shared = Arc::new(Mutex::new(Session::new(data_dir)));
+            app.manage(shared.clone());
+            // Autoguardado en segundo plano: nunca bloquea la interfaz.
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(AUTOSAVE_INTERVAL);
+                    if let Ok(mut s) = shared.lock() {
+                        if let Err(e) = s.autosave_if_needed() {
+                            eprintln!("autosave failed: {}", e.message);
+                        }
+                    }
+                }
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            create_project,
+            open_project,
+            apply_recovery,
+            discard_recovery,
+            close_project,
+            current_project,
+            execute,
+            undo,
+            redo,
+            save_project,
+            create_version,
+            list_versions,
+            restore_version,
+            export_check,
+            recent_projects,
+            forget_recent,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running ACCORDO");
+}

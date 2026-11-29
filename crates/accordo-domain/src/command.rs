@@ -98,6 +98,11 @@ pub enum Command {
         label: String,
         commands: Vec<Command>,
     },
+    /// Reemplaza todo el contenido por una instantánea (restaurar versión).
+    /// Conserva el identificador y la fecha de creación del proyecto actual.
+    RestoreSnapshot {
+        project: Box<Project>,
+    },
 }
 
 impl Command {
@@ -125,6 +130,7 @@ impl Command {
             Self::AddRights { .. } => "cmd.add_rights",
             Self::RemoveRights { .. } => "cmd.remove_rights",
             Self::Batch { label, .. } => label,
+            Self::RestoreSnapshot { .. } => "cmd.restore_version",
         }
     }
 
@@ -320,6 +326,18 @@ impl Command {
                     commands: inverses,
                 }
             }
+            Self::RestoreSnapshot { project } => {
+                let mut incoming = *project;
+                if incoming.title.trim().is_empty() {
+                    return Err(DomainError::EmptyTitle);
+                }
+                incoming.id = p.id;
+                incoming.created_ms = p.created_ms;
+                incoming.modified_ms = p.modified_ms;
+                Self::RestoreSnapshot {
+                    project: Box::new(std::mem::replace(p, incoming)),
+                }
+            }
         })
     }
 }
@@ -406,6 +424,11 @@ impl History {
         });
         self.current = entry.state;
         Ok(true)
+    }
+
+    /// Identificador del estado actual (cambia con cada ejecutar/deshacer/rehacer).
+    pub fn state_id(&self) -> u64 {
+        self.current
     }
 
     pub fn mark_saved(&mut self) {
@@ -604,6 +627,41 @@ mod tests {
             .map(|n| n.start.0)
             .collect();
         assert_eq!(starts, vec![0, 480, 960]);
+    }
+
+    #[test]
+    fn restore_snapshot_is_undoable() {
+        let (mut p, track) = project_with_track();
+        let mut h = History::new();
+        h.execute(
+            &mut p,
+            Command::InsertNote {
+                track,
+                note: note(0, Step::C, 0, 5),
+            },
+        )
+        .unwrap();
+        let snapshot = p.clone();
+        h.execute(
+            &mut p,
+            Command::SetTitle {
+                title: "Otra".into(),
+            },
+        )
+        .unwrap();
+        h.execute(&mut p, Command::RemoveTrack { id: track })
+            .unwrap();
+        let before_restore = p.clone();
+        h.execute(
+            &mut p,
+            Command::RestoreSnapshot {
+                project: Box::new(snapshot.clone()),
+            },
+        )
+        .unwrap();
+        assert_eq!(p, snapshot);
+        h.undo(&mut p).unwrap();
+        assert_eq!(p, before_restore);
     }
 
     #[test]
