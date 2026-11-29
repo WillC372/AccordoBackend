@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use accordo_audio::{
     AudioBuffer, AudioEngine, AudioError, FRAMES_PER_PEAK, MixClip, MixGraph, MixTrack, Peaks,
-    db_to_gain,
+    SynthNote, Timbre, db_to_gain,
 };
 use accordo_domain::{
     Clip, Command, DomainError, History, Project, RightsLayer, RightsRecord, RightsStatus,
@@ -242,6 +242,26 @@ pub struct TransportView {
     pub device: Option<String>,
 }
 
+/// Timbre provisional según el instrumento.
+pub fn timbre_for(instrument_id: &str) -> Timbre {
+    use accordo_domain::instruments::{Family, instrument};
+    match instrument_id {
+        "strings.guitar"
+        | "strings.harp"
+        | "strings.electric_bass"
+        | "andean.charango"
+        | "andean.requinto" => Timbre::Pluck,
+        "andean.bombo" => Timbre::Percussive,
+        _ => match instrument(instrument_id).map(|d| d.family) {
+            Some(Family::Keyboards) => Timbre::Keys,
+            Some(Family::Strings) => Timbre::Bowed,
+            Some(Family::Brass) => Timbre::Brass,
+            Some(Family::Percussion) => Timbre::Percussive,
+            _ => Timbre::Wind,
+        },
+    }
+}
+
 /// Construye el grafo de mezcla a la frecuencia del motor. Los clips cuyo
 /// medio falta se omiten (la interfaz ya avisa de los archivos faltantes).
 pub fn build_graph(
@@ -253,7 +273,7 @@ pub fn build_graph(
     let ratio = rate as f64 / project.sample_rate as f64;
     let convert = |frames: u64| (frames as f64 * ratio).round() as u64;
     let mut tracks = Vec::new();
-    for t in project.tracks.iter().filter(|t| t.kind == TrackKind::Audio) {
+    for t in &project.tracks {
         let mut clips = Vec::new();
         for c in &t.clips {
             let Some(asset) = project.assets.iter().find(|a| a.id == c.asset_id) else {
@@ -290,8 +310,32 @@ pub fn build_graph(
                 gain: db_to_gain(c.gain_db),
             });
         }
+        let (notes, timbre) = match &t.part {
+            Some(part) => {
+                let notes = part
+                    .notes
+                    .iter()
+                    .map(|n| {
+                        let start = project.tempo.tick_to_sample(n.start, rate);
+                        let end = project
+                            .tempo
+                            .tick_to_sample(accordo_domain::Tick(n.start.0 + n.duration.0), rate);
+                        SynthNote {
+                            start,
+                            length: end.saturating_sub(start).max(1),
+                            freq: accordo_audio::midi_to_freq(n.pitch.midi()),
+                            velocity: n.velocity as f32 / 127.0,
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                (notes, timbre_for(&part.instrument_id))
+            }
+            None => (Vec::new(), Timbre::Wind),
+        };
         tracks.push(MixTrack {
             clips,
+            notes,
+            timbre,
             gain: db_to_gain(t.volume_db),
             pan: t.pan,
             mute: t.mute,
@@ -857,6 +901,17 @@ impl Session {
                 playing: false,
                 position_seconds: 0.0,
                 length_seconds: self.open.as_ref().map_or(0.0, |o| {
+                    let note_end = o
+                        .project
+                        .tracks
+                        .iter()
+                        .filter_map(|t| t.part.as_ref())
+                        .flat_map(|p| &p.notes)
+                        .map(|n| n.start.0 + n.duration.0)
+                        .max()
+                        .map_or(0.0, |t| {
+                            o.project.tempo.tick_to_seconds(accordo_domain::Tick(t))
+                        });
                     let end = o
                         .project
                         .tracks
@@ -866,7 +921,7 @@ impl Session {
                         .map(|c| c.start_frame + c.length_frames)
                         .max()
                         .unwrap_or(0);
-                    end as f64 / o.project.sample_rate as f64
+                    (end as f64 / o.project.sample_rate as f64).max(note_end)
                 }),
                 device: None,
             },
@@ -1087,6 +1142,42 @@ mod tests {
             s.score_view(v.tracks[1].id).unwrap_err().code,
             "domain.track_has_no_part"
         );
+    }
+
+    #[test]
+    fn written_notes_sound_at_the_right_time_and_pitch() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Suena").unwrap();
+        s.execute(Command::SetTempo {
+            at: accordo_domain::Tick(0),
+            bpm: 60.0,
+        })
+        .unwrap();
+        let v = s.add_instrument_track("andean.quena").unwrap();
+        let track = v.tracks[0].id;
+        // La4 de 1 s que empieza en el pulso 2 (1 s a 60 BPM).
+        let note = accordo_domain::NoteEvent::new(
+            accordo_domain::Tick(960),
+            accordo_domain::Tick(960),
+            accordo_domain::SpelledPitch::new(Step::A, 0, 4).unwrap(),
+        )
+        .unwrap();
+        s.execute(Command::InsertNote { track, note }).unwrap();
+        assert!((s.transport().unwrap().length_seconds - 2.0).abs() < 1e-6);
+        let o = s.open.as_ref().unwrap();
+        let g = build_graph(&o.project, o.pkg.root(), 48_000, &mut HashMap::new());
+        let out = g.render_all();
+        assert!(
+            out.left[..48_000].iter().all(|&x| x == 0.0),
+            "silencio en el primer segundo"
+        );
+        let seg = &out.left[52_800..91_200];
+        let crossings = seg.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+        let f = crossings as f32 * 48_000.0 / seg.len() as f32;
+        assert!((f - 440.0).abs() < 3.0, "{f}");
+        assert_eq!(timbre_for("andean.charango"), Timbre::Pluck);
+        assert_eq!(timbre_for("strings.violin"), Timbre::Bowed);
+        assert_eq!(timbre_for("keys.piano"), Timbre::Keys);
     }
 
     #[test]

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use crate::AudioBuffer;
+use crate::synth::{self, SynthNote, Timbre};
 
 /// Clip ya preparado a la frecuencia del motor.
 #[derive(Clone, Debug)]
@@ -21,6 +22,9 @@ pub struct MixClip {
 #[derive(Clone, Debug)]
 pub struct MixTrack {
     pub clips: Vec<MixClip>,
+    /// Notas a sintetizar (ordenadas por inicio) y su timbre.
+    pub notes: Vec<SynthNote>,
+    pub timbre: Timbre,
     /// Ganancia lineal (ver [`db_to_gain`]).
     pub gain: f32,
     /// -1 izquierda … 1 derecha.
@@ -55,12 +59,17 @@ fn pan_gains(pan: f32) -> (f32, f32) {
 impl MixGraph {
     /// Última muestra con contenido.
     pub fn length(&self) -> u64 {
-        self.tracks
+        let clips = self
+            .tracks
             .iter()
             .flat_map(|t| &t.clips)
-            .map(|c| c.start + c.length)
-            .max()
-            .unwrap_or(0)
+            .map(|c| c.start + c.length);
+        let notes = self.tracks.iter().flat_map(|t| {
+            t.notes
+                .iter()
+                .map(move |n| n.start + synth::note_span(n, t.timbre, self.sample_rate))
+        });
+        clips.chain(notes).max().unwrap_or(0)
     }
 
     /// Escribe `left.len()` muestras a partir de `position` (sobrescribe la salida).
@@ -93,6 +102,29 @@ impl MixGraph {
                 for i in 0..count {
                     left[dst + i] += src_l[i] * gl;
                     right[dst + i] += src_r[i] * gr;
+                }
+            }
+            if !track.notes.is_empty() {
+                let (gl, gr) = (track.gain * pl, track.gain * pr);
+                let block_end = position + n;
+                let upto = track.notes.partition_point(|x| x.start < block_end);
+                for note in &track.notes[..upto] {
+                    if note.start + synth::note_span(note, track.timbre, self.sample_rate)
+                        <= position
+                    {
+                        continue;
+                    }
+                    synth::render_with(
+                        note,
+                        track.timbre,
+                        self.sample_rate,
+                        position,
+                        left.len(),
+                        |i, v| {
+                            left[i] += v * gl;
+                            right[i] += v * gr;
+                        },
+                    );
                 }
             }
         }
@@ -129,6 +161,8 @@ mod tests {
     fn track(clips: Vec<MixClip>) -> MixTrack {
         MixTrack {
             clips,
+            notes: Vec::new(),
+            timbre: Timbre::Wind,
             gain: 1.0,
             pan: 0.0,
             mute: false,
@@ -183,6 +217,32 @@ mod tests {
         assert_eq!(out.frames(), 50);
         assert_eq!(&out.left[..5], &[5.0, 6.0, 7.0, 8.0, 9.0]);
         assert!(out.left[5..].iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn synth_notes_are_mixed_and_extend_length() {
+        let g = MixGraph {
+            sample_rate: 48_000,
+            tracks: vec![MixTrack {
+                notes: vec![SynthNote {
+                    start: 4_800,
+                    length: 48_000,
+                    freq: 440.0,
+                    velocity: 1.0,
+                }],
+                timbre: Timbre::Wind,
+                pan: -1.0,
+                ..track(vec![])
+            }],
+        };
+        assert!(g.length() > 52_800, "incluye el release");
+        let out = g.render_all();
+        assert!(out.left[..4_800].iter().all(|&s| s == 0.0));
+        assert!(out.left[10_000..50_000].iter().any(|&s| s.abs() > 0.1));
+        assert!(
+            out.right.iter().all(|&s| s.abs() < 1e-6),
+            "panorama a la izquierda"
+        );
     }
 
     #[test]
