@@ -10,7 +10,9 @@ use std::time::Duration;
 use accordo_domain::Command;
 use accordo_store::VersionInfo;
 use serde::Serialize;
-use session::{ApiError, ApiResult, OpenResult, ProjectView, RecentProject, Session};
+use session::{
+    ApiError, ApiResult, OpenResult, ProjectView, RecentProject, Session, TransportView,
+};
 use tauri::{Manager, State};
 use uuid::Uuid;
 
@@ -120,6 +122,37 @@ fn export_check(
     lock(&state)?.export_check(purpose)
 }
 
+/// Importar decodifica el archivo completo: se ejecuta fuera del hilo principal.
+#[tauri::command]
+async fn import_audio(state: State<'_, Shared>, path: String) -> ApiResult<ProjectView> {
+    lock(&state)?.import_audio(&PathBuf::from(path))
+}
+
+#[tauri::command]
+async fn audio_play(state: State<'_, Shared>) -> ApiResult<TransportView> {
+    lock(&state)?.play()
+}
+
+#[tauri::command]
+fn audio_pause(state: State<'_, Shared>) -> ApiResult<TransportView> {
+    lock(&state)?.pause()
+}
+
+#[tauri::command]
+fn audio_stop(state: State<'_, Shared>) -> ApiResult<TransportView> {
+    lock(&state)?.stop()
+}
+
+#[tauri::command]
+async fn audio_seek(state: State<'_, Shared>, seconds: f64) -> ApiResult<TransportView> {
+    lock(&state)?.seek(seconds)
+}
+
+#[tauri::command]
+fn audio_transport(state: State<'_, Shared>) -> ApiResult<TransportView> {
+    lock(&state)?.transport()
+}
+
 #[tauri::command]
 fn recent_projects(state: State<'_, Shared>) -> ApiResult<Vec<RecentProject>> {
     Ok(lock(&state)?.recent_projects())
@@ -166,6 +199,12 @@ pub fn run() {
             list_versions,
             restore_version,
             export_check,
+            import_audio,
+            audio_play,
+            audio_pause,
+            audio_stop,
+            audio_seek,
+            audio_transport,
             recent_projects,
             forget_recent,
         ])

@@ -40,6 +40,14 @@ pub enum DomainError {
     IndexOutOfRange(usize),
     #[error("title must not be empty")]
     EmptyTitle,
+    #[error("asset {0} already exists")]
+    DuplicateAsset(uuid::Uuid),
+    #[error("asset {0} not found")]
+    AssetNotFound(uuid::Uuid),
+    #[error("asset {0} is used by a clip")]
+    AssetInUse(uuid::Uuid),
+    #[error("rights record {0} not found")]
+    RightsNotFound(uuid::Uuid),
 }
 
 impl DomainError {
@@ -63,6 +71,10 @@ impl DomainError {
             Self::InvalidVelocity(_) => "domain.invalid_velocity",
             Self::IndexOutOfRange(_) => "domain.index_out_of_range",
             Self::EmptyTitle => "domain.empty_title",
+            Self::DuplicateAsset(_) => "domain.duplicate_asset",
+            Self::AssetNotFound(_) => "domain.asset_not_found",
+            Self::AssetInUse(_) => "domain.asset_in_use",
+            Self::RightsNotFound(_) => "domain.rights_not_found",
         }
     }
 }

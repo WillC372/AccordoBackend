@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::DomainError;
-use crate::model::{NoteEvent, Project, Track};
+use crate::model::{AssetRef, NoteEvent, Project, Track};
 use crate::pitch::Interval;
 use crate::rights::{Contributor, RightsRecord};
 use crate::time::{KeyChange, Tick, TimeSignature};
@@ -93,6 +93,10 @@ pub enum Command {
     RemoveRights {
         id: Uuid,
     },
+    /// Reemplaza un registro de derechos existente (mismo `id`).
+    UpdateRights {
+        record: RightsRecord,
+    },
     /// Varios comandos como una sola acción de deshacer.
     Batch {
         label: String,
@@ -102,6 +106,12 @@ pub enum Command {
     /// Conserva el identificador y la fecha de creación del proyecto actual.
     RestoreSnapshot {
         project: Box<Project>,
+    },
+    AddAsset {
+        asset: AssetRef,
+    },
+    RemoveAsset {
+        id: Uuid,
     },
 }
 
@@ -129,8 +139,11 @@ impl Command {
             Self::RemoveContributor { .. } => "cmd.remove_contributor",
             Self::AddRights { .. } => "cmd.add_rights",
             Self::RemoveRights { .. } => "cmd.remove_rights",
+            Self::UpdateRights { .. } => "cmd.update_rights",
             Self::Batch { label, .. } => label,
             Self::RestoreSnapshot { .. } => "cmd.restore_version",
+            Self::AddAsset { .. } => "cmd.add_asset",
+            Self::RemoveAsset { .. } => "cmd.remove_asset",
         }
     }
 
@@ -305,6 +318,16 @@ impl Command {
                     record: p.rights.remove(i),
                 }
             }
+            Self::UpdateRights { record } => {
+                let slot = p
+                    .rights
+                    .iter_mut()
+                    .find(|r| r.id == record.id)
+                    .ok_or(DomainError::RightsNotFound(record.id))?;
+                Self::UpdateRights {
+                    record: std::mem::replace(slot, record),
+                }
+            }
             Self::Batch { label, commands } => {
                 let mut inverses: Vec<Command> = Vec::with_capacity(commands.len());
                 for cmd in commands {
@@ -336,6 +359,32 @@ impl Command {
                 incoming.modified_ms = p.modified_ms;
                 Self::RestoreSnapshot {
                     project: Box::new(std::mem::replace(p, incoming)),
+                }
+            }
+            Self::AddAsset { asset } => {
+                if p.assets.iter().any(|a| a.id == asset.id) {
+                    return Err(DomainError::DuplicateAsset(asset.id));
+                }
+                let id = asset.id;
+                p.assets.push(asset);
+                Self::RemoveAsset { id }
+            }
+            Self::RemoveAsset { id } => {
+                let in_use = p
+                    .tracks
+                    .iter()
+                    .flat_map(|t| &t.clips)
+                    .any(|c| c.asset_id == id);
+                if in_use {
+                    return Err(DomainError::AssetInUse(id));
+                }
+                let i = p
+                    .assets
+                    .iter()
+                    .position(|a| a.id == id)
+                    .ok_or(DomainError::AssetNotFound(id))?;
+                Self::AddAsset {
+                    asset: p.assets.remove(i),
                 }
             }
         })
@@ -662,6 +711,50 @@ mod tests {
         assert_eq!(p, snapshot);
         h.undo(&mut p).unwrap();
         assert_eq!(p, before_restore);
+    }
+
+    #[test]
+    fn update_rights_roundtrip() {
+        use crate::rights::{RightsLayer, RightsStatus, RightsSubject};
+        let (mut p, _) = project_with_track();
+        let record = RightsRecord {
+            id: Uuid::new_v4(),
+            subject: RightsSubject::Project,
+            layer: RightsLayer::Recording,
+            status: RightsStatus::Unknown,
+            attribution: None,
+            source: None,
+            notes: None,
+        };
+        let mut h = History::new();
+        h.execute(
+            &mut p,
+            Command::AddRights {
+                record: record.clone(),
+            },
+        )
+        .unwrap();
+        let mut changed = record.clone();
+        changed.status = RightsStatus::Original;
+        h.execute(
+            &mut p,
+            Command::UpdateRights {
+                record: changed.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(p.rights, vec![changed]);
+        h.undo(&mut p).unwrap();
+        assert_eq!(p.rights, vec![record]);
+        let missing = RightsRecord {
+            id: Uuid::new_v4(),
+            ..p.rights[0].clone()
+        };
+        assert!(
+            Command::UpdateRights { record: missing }
+                .apply(&mut p)
+                .is_err()
+        );
     }
 
     #[test]

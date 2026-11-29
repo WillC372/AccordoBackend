@@ -2,10 +2,18 @@
 //!
 //! No depende de Tauri, para poder probarlo directamente.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use accordo_domain::{Command, DomainError, History, Project, Step, TrackKind};
+use accordo_audio::{
+    AudioBuffer, AudioEngine, AudioError, MixClip, MixGraph, MixTrack, db_to_gain,
+};
+use accordo_domain::{
+    Clip, Command, DomainError, History, Project, RightsLayer, RightsRecord, RightsStatus,
+    RightsSubject, Step, Track, TrackKind,
+};
 use accordo_store::{ProjectPackage, StoreError, VersionInfo, now_ms};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -28,6 +36,12 @@ impl ApiError {
 
 impl From<StoreError> for ApiError {
     fn from(e: StoreError) -> Self {
+        Self::new(e.code(), e.to_string())
+    }
+}
+
+impl From<AudioError> for ApiError {
+    fn from(e: AudioError) -> Self {
         Self::new(e.code(), e.to_string())
     }
 }
@@ -111,6 +125,9 @@ struct OpenProject {
 pub struct Session {
     open: Option<OpenProject>,
     data_dir: PathBuf,
+    audio: Option<AudioEngine>,
+    /// Audio decodificado por (sha256, frecuencia).
+    buffers: HashMap<(String, u32), Arc<AudioBuffer>>,
 }
 
 const MAX_RECENT: usize = 20;
@@ -150,11 +167,86 @@ pub fn sanitize_file_name(title: &str) -> String {
     name
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TransportView {
+    /// `false` mientras no se haya abierto el dispositivo de audio.
+    pub available: bool,
+    pub playing: bool,
+    pub position_seconds: f64,
+    pub length_seconds: f64,
+    pub device: Option<String>,
+}
+
+/// Construye el grafo de mezcla a la frecuencia del motor. Los clips cuyo
+/// medio falta se omiten (la interfaz ya avisa de los archivos faltantes).
+pub fn build_graph(
+    project: &Project,
+    root: &Path,
+    rate: u32,
+    cache: &mut HashMap<(String, u32), Arc<AudioBuffer>>,
+) -> MixGraph {
+    let ratio = rate as f64 / project.sample_rate as f64;
+    let convert = |frames: u64| (frames as f64 * ratio).round() as u64;
+    let mut tracks = Vec::new();
+    for t in project.tracks.iter().filter(|t| t.kind == TrackKind::Audio) {
+        let mut clips = Vec::new();
+        for c in &t.clips {
+            let Some(asset) = project.assets.iter().find(|a| a.id == c.asset_id) else {
+                continue;
+            };
+            let key = (asset.sha256.clone(), rate);
+            let buffer = match cache.get(&key) {
+                Some(b) => b.clone(),
+                None => {
+                    let native = cache
+                        .iter()
+                        .find(|((sha, _), _)| *sha == asset.sha256)
+                        .map(|(_, b)| b.clone());
+                    let native = match native {
+                        Some(b) => b,
+                        None => match accordo_audio::decode_file(root.join(&asset.relative_path)) {
+                            Ok(b) => Arc::new(b),
+                            Err(_) => continue,
+                        },
+                    };
+                    let Ok(resampled) = accordo_audio::resample::resample(&native, rate) else {
+                        continue;
+                    };
+                    let b = Arc::new(resampled);
+                    cache.insert(key, b.clone());
+                    b
+                }
+            };
+            clips.push(MixClip {
+                buffer,
+                start: convert(c.start_frame),
+                offset: convert(c.source_offset_frame),
+                length: convert(c.length_frames),
+                gain: db_to_gain(c.gain_db),
+            });
+        }
+        tracks.push(MixTrack {
+            clips,
+            gain: db_to_gain(t.volume_db),
+            pan: t.pan,
+            mute: t.mute,
+            solo: t.solo,
+        });
+    }
+    MixGraph {
+        sample_rate: rate,
+        tracks,
+    }
+}
+
 impl Session {
     pub fn new(data_dir: PathBuf) -> Self {
         Self {
             open: None,
             data_dir,
+            audio: None,
+            buffers: HashMap::new(),
         }
     }
 
@@ -252,6 +344,7 @@ impl Session {
             last_autosaved_state: 0,
         });
         self.touch_recent()?;
+        self.sync_audio();
         Ok(OpenResult {
             project: self.view()?,
             recovery_available: recovery.is_some(),
@@ -272,6 +365,7 @@ impl Session {
                 project: Box::new(recovery.project),
             },
         )?;
+        self.sync_audio();
         self.view()
     }
 
@@ -286,6 +380,14 @@ impl Session {
             // pide confirmación antes de llamar aquí si hay cambios.
             o.pkg.clear_recovery()?;
         }
+        if let Some(engine) = &self.audio {
+            engine.stop();
+            engine.set_graph(MixGraph {
+                sample_rate: engine.sample_rate(),
+                tracks: Vec::new(),
+            });
+        }
+        self.buffers.clear();
         Ok(())
     }
 
@@ -299,18 +401,21 @@ impl Session {
     pub fn execute(&mut self, command: Command) -> ApiResult<ProjectView> {
         let o = self.current_mut()?;
         o.history.execute(&mut o.project, command)?;
+        self.sync_audio();
         self.view()
     }
 
     pub fn undo(&mut self) -> ApiResult<ProjectView> {
         let o = self.current_mut()?;
         o.history.undo(&mut o.project)?;
+        self.sync_audio();
         self.view()
     }
 
     pub fn redo(&mut self) -> ApiResult<ProjectView> {
         let o = self.current_mut()?;
         o.history.redo(&mut o.project)?;
+        self.sync_audio();
         self.view()
     }
 
@@ -377,6 +482,7 @@ impl Session {
                 project: Box::new(snapshot),
             },
         )?;
+        self.sync_audio();
         self.view()
     }
 
@@ -402,6 +508,162 @@ impl Session {
             ));
         }
         Ok(accordo_domain::evaluate_export(&p.rights, purpose))
+    }
+
+    // ---------- Audio ----------
+
+    /// Importa un archivo de audio como pista nueva. El material queda
+    /// registrado con procedencia desconocida hasta que el usuario lo clasifique.
+    pub fn import_audio(&mut self, path: &Path) -> ApiResult<ProjectView> {
+        const ALLOWED: [&str; 6] = ["wav", "flac", "mp3", "ogg", "aif", "aiff"];
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if !ALLOWED.contains(&ext.as_str()) {
+            return Err(ApiError::new(
+                "audio.unsupported",
+                format!("unsupported audio extension: {ext}"),
+            ));
+        }
+        // Decodificar antes de copiar: un archivo inválido nunca entra al proyecto.
+        let decoded = accordo_audio::decode_file(path)?;
+        let info = accordo_audio::probe_file(path)?;
+        let o = self.current_mut()?;
+        let mut asset = o.pkg.import_media(path)?;
+        asset.sample_rate = Some(decoded.sample_rate);
+        asset.channels = Some(info.channels);
+        asset.frames = Some(decoded.frames() as u64);
+        let project_frames = (decoded.frames() as u64 * o.project.sample_rate as u64)
+            .div_ceil(decoded.sample_rate as u64);
+        let name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Audio".into());
+        let mut track = Track::new_audio(name);
+        track.color = (o.project.tracks.len() % 8) as u8;
+        track.clips.push(Clip {
+            id: Uuid::new_v4(),
+            asset_id: asset.id,
+            start_frame: 0,
+            source_offset_frame: 0,
+            length_frames: project_frames,
+            gain_db: 0.0,
+        });
+        let rights = RightsRecord {
+            id: Uuid::new_v4(),
+            subject: RightsSubject::Asset(asset.id),
+            layer: RightsLayer::Recording,
+            status: RightsStatus::Unknown,
+            attribution: None,
+            source: Some(asset.original_name.clone()),
+            notes: None,
+        };
+        let index = o.project.tracks.len();
+        let sha = asset.sha256.clone();
+        o.history.execute(
+            &mut o.project,
+            Command::Batch {
+                label: "cmd.import_audio".into(),
+                commands: vec![
+                    Command::AddAsset { asset },
+                    Command::AddTrack {
+                        index,
+                        track: Box::new(track),
+                    },
+                    Command::AddRights { record: rights },
+                ],
+            },
+        )?;
+        let rate = decoded.sample_rate;
+        self.buffers.insert((sha, rate), Arc::new(decoded));
+        self.sync_audio();
+        self.view()
+    }
+
+    fn engine(&mut self) -> ApiResult<&AudioEngine> {
+        if self.audio.is_none() {
+            self.audio = Some(AudioEngine::start()?);
+            self.sync_audio();
+        }
+        Ok(self.audio.as_ref().expect("engine just started"))
+    }
+
+    /// Reconstruye el grafo de mezcla si el motor está activo.
+    fn sync_audio(&mut self) {
+        let Some(rate) = self.audio.as_ref().map(AudioEngine::sample_rate) else {
+            return;
+        };
+        let graph = match &self.open {
+            Some(o) => build_graph(&o.project, o.pkg.root(), rate, &mut self.buffers),
+            None => MixGraph {
+                sample_rate: rate,
+                tracks: Vec::new(),
+            },
+        };
+        if let Some(engine) = &self.audio {
+            engine.set_graph(graph);
+        }
+    }
+
+    pub fn play(&mut self) -> ApiResult<TransportView> {
+        self.current()?;
+        self.engine()?.play();
+        self.transport()
+    }
+
+    pub fn pause(&mut self) -> ApiResult<TransportView> {
+        if let Some(e) = &self.audio {
+            e.pause();
+        }
+        self.transport()
+    }
+
+    pub fn stop(&mut self) -> ApiResult<TransportView> {
+        if let Some(e) = &self.audio {
+            e.stop();
+        }
+        self.transport()
+    }
+
+    pub fn seek(&mut self, seconds: f64) -> ApiResult<TransportView> {
+        let e = self.engine()?;
+        e.seek((seconds.max(0.0) * e.sample_rate() as f64) as u64);
+        self.transport()
+    }
+
+    pub fn transport(&self) -> ApiResult<TransportView> {
+        Ok(match &self.audio {
+            Some(e) => {
+                let s = e.state();
+                TransportView {
+                    available: true,
+                    playing: s.playing,
+                    position_seconds: s.position_frames as f64 / s.sample_rate as f64,
+                    length_seconds: s.length_frames as f64 / s.sample_rate as f64,
+                    device: Some(e.device_name().to_owned()),
+                }
+            }
+            None => TransportView {
+                available: false,
+                playing: false,
+                position_seconds: 0.0,
+                length_seconds: self.open.as_ref().map_or(0.0, |o| {
+                    let end = o
+                        .project
+                        .tracks
+                        .iter()
+                        .filter(|t| t.kind == TrackKind::Audio)
+                        .flat_map(|t| &t.clips)
+                        .map(|c| c.start_frame + c.length_frames)
+                        .max()
+                        .unwrap_or(0);
+                    end as f64 / o.project.sample_rate as f64
+                }),
+                device: None,
+            },
+        })
     }
 
     // ---------- Proyectos recientes ----------
@@ -474,6 +736,120 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = Session::new(dir.path().join("appdata"));
         (dir, s)
+    }
+
+    fn write_sine(path: &Path, sr: u32, seconds: f32) {
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: sr,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut w = hound::WavWriter::create(path, spec).unwrap();
+        for i in 0..(sr as f32 * seconds) as u32 {
+            let v = (2.0 * std::f32::consts::PI * 440.0 * i as f32 / sr as f32).sin() * 0.5;
+            w.write_sample((v * i16::MAX as f32) as i16).unwrap();
+        }
+        w.finalize().unwrap();
+    }
+
+    #[test]
+    fn import_audio_adds_track_asset_and_unknown_rights() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Audio").unwrap();
+        let wav = dir.path().join("Toma quena.wav");
+        write_sine(&wav, 44_100, 1.0);
+        let v = s.import_audio(&wav).unwrap();
+        assert_eq!(v.tracks.len(), 1);
+        assert_eq!(v.tracks[0].name, "Toma quena");
+        assert_eq!(v.tracks[0].kind, TrackKind::Audio);
+        assert_eq!(v.tracks[0].clip_count, 1);
+        assert_eq!(v.rights.len(), 1);
+        assert_eq!(v.rights[0].status, RightsStatus::Unknown);
+        assert!(v.missing_media.is_empty());
+        assert_eq!(v.undo_label.as_deref(), Some("cmd.import_audio"));
+
+        // El clip dura 1 s también a la frecuencia del proyecto (48 kHz).
+        let o = s.open.as_ref().unwrap();
+        assert_eq!(o.project.tracks[0].clips[0].length_frames, 48_000);
+
+        // El grafo reproduce el seno remuestreado, centrado a -3 dB.
+        let graph = build_graph(&o.project, o.pkg.root(), 48_000, &mut HashMap::new());
+        let out = graph.render_all();
+        assert_eq!(out.frames(), 48_000);
+        assert!(
+            (out.peak() - 0.5 * std::f32::consts::FRAC_1_SQRT_2).abs() < 0.02,
+            "{}",
+            out.peak()
+        );
+
+        // Un solo deshacer quita pista, medio y registro de derechos.
+        let v = s.undo().unwrap();
+        assert!(v.tracks.is_empty() && v.rights.is_empty());
+        assert!(s.open.as_ref().unwrap().project.assets.is_empty());
+    }
+
+    #[test]
+    fn import_rejects_non_audio() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Audio").unwrap();
+        let fake = dir.path().join("virus.wav");
+        fs::write(&fake, b"MZ not really audio").unwrap();
+        assert_eq!(s.import_audio(&fake).unwrap_err().code, "audio.unsupported");
+        let txt = dir.path().join("notas.txt");
+        fs::write(&txt, b"hola").unwrap();
+        assert_eq!(s.import_audio(&txt).unwrap_err().code, "audio.unsupported");
+        // Nada se copió al proyecto.
+        let media = PathBuf::from(&s.project_view().unwrap().unwrap().path).join("media");
+        assert_eq!(fs::read_dir(media).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn graph_follows_mix_changes_and_missing_media() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Mezcla").unwrap();
+        let wav = dir.path().join("a.wav");
+        write_sine(&wav, 48_000, 0.1);
+        let v = s.import_audio(&wav).unwrap();
+        let id = v.tracks[0].id;
+        s.execute(Command::SetTrackMix {
+            id,
+            mix: accordo_domain::TrackMix {
+                volume_db: 0.0,
+                pan: 0.0,
+                mute: true,
+                solo: false,
+            },
+        })
+        .unwrap();
+        let o = s.open.as_ref().unwrap();
+        let g = build_graph(&o.project, o.pkg.root(), 48_000, &mut HashMap::new());
+        assert_eq!(g.render_all().peak(), 0.0, "pista silenciada");
+        // Sin el archivo y sin caché, el clip se omite sin fallar.
+        let media = o.pkg.root().join(&o.project.assets[0].relative_path);
+        fs::remove_file(media).unwrap();
+        let g = build_graph(&o.project, o.pkg.root(), 44_100, &mut HashMap::new());
+        assert!(g.tracks[0].clips.is_empty());
+    }
+
+    #[test]
+    fn transport_without_device_is_reported() {
+        let (dir, mut s) = session();
+        assert!(!s.transport().unwrap().available);
+        s.create_project(dir.path(), "T").unwrap();
+        let wav = dir.path().join("dos.wav");
+        write_sine(&wav, 44_100, 2.0);
+        s.import_audio(&wav).unwrap();
+        // Sin motor iniciado, la duración se calcula desde el proyecto.
+        assert!((s.transport().unwrap().length_seconds - 2.0).abs() < 1e-3);
+        match s.play() {
+            Ok(t) => assert!(t.available),
+            Err(e) => assert!(
+                e.code == "audio.no_device" || e.code == "audio.device",
+                "{}",
+                e.code
+            ),
+        }
     }
 
     #[test]
