@@ -184,6 +184,18 @@ async fn export_musicxml(state: State<'_, Shared>, path: String) -> ApiResult<()
 }
 
 #[tauri::command]
+async fn process_clip(
+    state: State<'_, Shared>,
+    track_id: Uuid,
+    clip_id: Uuid,
+    mode: String,
+    tempo_ratio: f64,
+    semitones: f32,
+) -> ApiResult<ProjectView> {
+    lock(&state)?.process_clip(track_id, clip_id, &mode, tempo_ratio, semitones)
+}
+
+#[tauri::command]
 async fn export_midi(state: State<'_, Shared>, path: String) -> ApiResult<()> {
     lock(&state)?.export_midi(&PathBuf::from(path))
 }
@@ -278,6 +290,7 @@ pub fn run() {
             export_midi,
             import_score,
             export_musicxml,
+            process_clip,
             export_wav,
             transpose_project,
             change_instrument,

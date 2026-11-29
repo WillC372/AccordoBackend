@@ -1063,6 +1063,142 @@ impl Session {
         self.view()
     }
 
+    /// Procesa un clip de audio: tempo y/o tono independientes (`stretch`) o
+    /// velocidad tipo cinta (`varispeed`). No destructivo: crea un medio nuevo,
+    /// conserva el original y copia sus registros de derechos (una sola acción).
+    pub fn process_clip(
+        &mut self,
+        track: Uuid,
+        clip_id: Uuid,
+        mode: &str,
+        tempo_ratio: f64,
+        semitones: f32,
+    ) -> ApiResult<ProjectView> {
+        let o = self
+            .open
+            .as_ref()
+            .ok_or_else(|| ApiError::new("session.no_project", "no project is open"))?;
+        let t = o.project.track(track)?;
+        let clip = t
+            .clips
+            .iter()
+            .find(|c| c.id == clip_id)
+            .ok_or(DomainError::ClipNotFound(clip_id))?
+            .clone();
+        let asset = o
+            .project
+            .assets
+            .iter()
+            .find(|a| a.id == clip.asset_id)
+            .ok_or(DomainError::AssetNotFound(clip.asset_id))?
+            .clone();
+        let project_rate = o.project.sample_rate as f64;
+        let root = o.pkg.root().to_path_buf();
+        let native = match self
+            .buffers
+            .iter()
+            .find(|((sha, rate), _)| *sha == asset.sha256 && Some(*rate) == asset.sample_rate)
+            .map(|(_, b)| b.clone())
+        {
+            Some(b) => b,
+            None => Arc::new(accordo_audio::decode_file(root.join(&asset.relative_path))?),
+        };
+        // Segmento del clip en muestras del medio.
+        let ratio = native.sample_rate as f64 / project_rate;
+        let from = ((clip.source_offset_frame as f64) * ratio).round() as usize;
+        let to =
+            (((clip.source_offset_frame + clip.length_frames) as f64) * ratio).round() as usize;
+        let (from, to) = (from.min(native.frames()), to.min(native.frames()));
+        if to <= from {
+            return Err(ApiError::new("audio.empty_clip", "clip has no audio"));
+        }
+        let segment = AudioBuffer {
+            sample_rate: native.sample_rate,
+            left: native.left[from..to].to_vec(),
+            right: native.right[from..to].to_vec(),
+        };
+        let processed = match mode {
+            "stretch" => accordo_audio::stretch::stretch(&segment, tempo_ratio, semitones)?,
+            "varispeed" => accordo_audio::stretch::varispeed(&segment, tempo_ratio)?,
+            _ => {
+                return Err(ApiError::new(
+                    "audio.invalid_mode",
+                    format!("unknown mode {mode}"),
+                ));
+            }
+        };
+        // Escribir el resultado y copiarlo a media/ por su hash.
+        let tmp = root
+            .join("cache")
+            .join(format!("proc-{}.wav", Uuid::new_v4().simple()));
+        accordo_interop::write_wav(
+            &tmp,
+            &processed.left,
+            &processed.right,
+            processed.sample_rate,
+        )?;
+        let imported = o.pkg.import_media(&tmp);
+        let _ = fs::remove_file(&tmp);
+        let mut new_asset = imported?;
+        new_asset.original_name = format!(
+            "{} ({})",
+            asset.original_name,
+            if mode == "varispeed" {
+                format!("velocidad ×{tempo_ratio:.2}")
+            } else {
+                format!("tempo ×{tempo_ratio:.2}, {semitones:+.1} st")
+            }
+        );
+        new_asset.sample_rate = Some(processed.sample_rate);
+        new_asset.channels = asset.channels;
+        new_asset.frames = Some(processed.frames() as u64);
+        let new_clip = Clip {
+            id: clip.id,
+            asset_id: new_asset.id,
+            start_frame: clip.start_frame,
+            source_offset_frame: 0,
+            length_frames: ((processed.frames() as f64) / ratio).round().max(1.0) as u64,
+            gain_db: clip.gain_db,
+        };
+        let mut commands = vec![Command::AddAsset {
+            asset: new_asset.clone(),
+        }];
+        for r in o
+            .project
+            .rights
+            .iter()
+            .filter(|r| r.subject == RightsSubject::Asset(asset.id))
+        {
+            commands.push(Command::AddRights {
+                record: RightsRecord {
+                    id: Uuid::new_v4(),
+                    subject: RightsSubject::Asset(new_asset.id),
+                    notes: Some(format!("Derivado de «{}»", asset.original_name)),
+                    ..r.clone()
+                },
+            });
+        }
+        commands.push(Command::ReplaceClips {
+            label: "cmd.process_clip".into(),
+            track,
+            remove: vec![clip.id],
+            add: vec![new_clip],
+        });
+        let sha = new_asset.sha256.clone();
+        let o = self.current_mut()?;
+        o.history.execute(
+            &mut o.project,
+            Command::Batch {
+                label: "cmd.process_clip".into(),
+                commands,
+            },
+        )?;
+        self.buffers
+            .insert((sha, processed.sample_rate), Arc::new(processed));
+        self.sync_audio();
+        self.view()
+    }
+
     /// Exporta las pistas de instrumento a MusicXML 4.0.
     pub fn export_musicxml(&self, path: &Path) -> ApiResult<()> {
         let xml = accordo_notation::musicxml::export_project(&self.current()?.project)
@@ -1655,6 +1791,36 @@ mod tests {
         );
         assert_eq!(r[0].keys.len(), 3);
         assert!(r[1].seconds > 4.9 && r[1].track_id.is_some());
+    }
+
+    #[test]
+    fn process_clip_tempo_pitch_and_varispeed() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Proceso").unwrap();
+        let wav = dir.path().join("a.wav");
+        write_sine(&wav, 48_000, 2.0);
+        let v = s.import_audio(&wav).unwrap();
+        let (track, clip) = (v.tracks[0].id, v.tracks[0].clips[0].id);
+        // Tempo 1,25× → dura 1,6 s; mismo clip, medio nuevo; derechos copiados.
+        let v = s.process_clip(track, clip, "stretch", 1.25, 0.0).unwrap();
+        assert_eq!(v.tracks[0].clips[0].id, clip);
+        assert_eq!(v.tracks[0].clips[0].length_frames, 76_800);
+        assert_eq!(v.rights.len(), 2);
+        assert_eq!(v.undo_label.as_deref(), Some("cmd.process_clip"));
+        let o = s.open.as_ref().unwrap();
+        assert_eq!(o.project.assets.len(), 2, "el original se conserva");
+        // Deshacer recupera el clip original.
+        let v = s.undo().unwrap();
+        assert_eq!(v.tracks[0].clips[0].length_frames, 96_000);
+        let v = s.process_clip(track, clip, "varispeed", 2.0, 0.0).unwrap();
+        assert_eq!(v.tracks[0].clips[0].length_frames, 48_000);
+        assert_eq!(
+            s.process_clip(track, clip, "otro", 1.0, 0.0)
+                .unwrap_err()
+                .code,
+            "audio.invalid_mode"
+        );
+        assert!(s.process_clip(track, clip, "stretch", 9.0, 0.0).is_err());
     }
 
     #[test]

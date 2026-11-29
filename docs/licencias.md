@@ -16,6 +16,7 @@ Criterio del proyecto: solo se incorporan dependencias, modelos y sonidos cuya l
 | Symphonia 0.5 | Decodificación de audio | MPL-2.0 |
 | cpal 0.15 | Salida de audio (WASAPI, ALSA, CoreAudio) | Apache-2.0 |
 | rubato 0.15 | Remuestreo | MIT |
+| signalsmith-stretch (Signalsmith Stretch) | Cambio de tempo y tono | MIT (requiere libclang al compilar) |
 | arc-swap | Intercambio atómico del grafo de mezcla | MIT / Apache-2.0 |
 | midly | Lectura y escritura MIDI | Unlicense |
 | rustfft | Transformada de Fourier para el análisis | MIT / Apache-2.0 |

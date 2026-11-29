@@ -11,6 +11,7 @@ pub mod engine;
 pub mod mixer;
 pub mod peaks;
 pub mod resample;
+pub mod stretch;
 pub mod synth;
 
 pub use buffer::AudioBuffer;

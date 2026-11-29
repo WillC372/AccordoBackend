@@ -11,6 +11,7 @@ symphonia.workspace = true
 cpal.workspace = true
 rubato.workspace = true
 arc-swap.workspace = true
+signalsmith-stretch = "0.1"
 thiserror.workspace = true
 
 [dev-dependencies]
