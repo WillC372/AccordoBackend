@@ -210,7 +210,8 @@ pub fn estimate_tempo(samples: &[f32], sample_rate: u32) -> Vec<TempoCandidate> 
             // Interpolación parabólica para afinar el BPM.
             let (a, b, c) = (scores[i - 1].1, scores[i].1, scores[i + 1].1);
             let d = (a - c) / (2.0 * (a - 2.0 * b + c)).min(-1e-12);
-            let lag = rate * 60.0 / scores[i].0 + d.clamp(-0.5, 0.5) * -1.0;
+            // Los índices crecen con el retardo: el vértice está en i + d.
+            let lag = rate * 60.0 / scores[i].0 + d.clamp(-0.5, 0.5);
             (rate * 60.0 / lag, b)
         })
         .collect();
