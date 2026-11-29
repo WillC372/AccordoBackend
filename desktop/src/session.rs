@@ -112,6 +112,10 @@ pub struct ScoreView {
     pub staves: usize,
     pub low: Option<u8>,
     pub high: Option<u8>,
+    /// Intervalo de lo escrito a lo que suena.
+    pub transposition: accordo_domain::Interval,
+    /// Armadura escrita al inicio (sostenidos positivos, bemoles negativos).
+    pub written_key_fifths: i8,
     /// Notas tal como están en el modelo (se devuelven modificadas en los comandos).
     pub notes: Vec<accordo_domain::NoteEvent>,
 }
@@ -717,6 +721,12 @@ impl Session {
             staves: part.staves.len(),
             low: def.map(|d| d.low),
             high: def.map(|d| d.high),
+            transposition: part.transposition,
+            written_key_fifths: {
+                let key = o.project.keys.key_at(accordo_domain::Tick(0));
+                let iv = part.transposition.inverse().respell_for_key(key);
+                key.transpose(iv).map_or(key.fifths, |k| k.fifths)
+            },
             notes: part.notes.clone(),
         })
     }
@@ -1056,6 +1066,15 @@ mod tests {
         assert_eq!(score.measure_bounds.len(), 5);
         assert!(score.mei.contains(&format!("n{}_0", note.id.simple())));
         assert_eq!((score.low, score.high), (Some(67), Some(98)));
+        assert_eq!(score.written_key_fifths, 0);
+        let v = s.add_instrument_track("woodwinds.clarinet_bb").unwrap();
+        let clar = s.score_view(v.tracks[1].id).unwrap();
+        assert_eq!(
+            clar.written_key_fifths, 2,
+            "Do mayor de concierto → Re mayor escrito"
+        );
+        assert_eq!(clar.transposition, accordo_domain::Interval::new(-1, -2));
+        s.undo().unwrap();
         assert_eq!(
             s.add_instrument_track("no.existe").unwrap_err().code,
             "session.unknown_instrument"

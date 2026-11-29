@@ -25,6 +25,10 @@ Este documento es la referencia honesta de qué funciona. Si algo no aparece com
 | Reproducción de audio | Completo (básica) | Motor en tiempo real sin bloqueos; remuestreo a la frecuencia del dispositivo; mezcla con volumen, silencio y solo; transporte con reproducir, pausa, detener y barra espaciadora | Pruebas de mezcla al sample; verificación real: tono de 440 Hz reproducido por la app y grabado desde un dispositivo virtual midió 439,6 Hz con el nivel esperado |
 | Editor de audio multipista (base) | Completo (base) | Línea de tiempo con regla, zoom (10–400 px/s), formas de onda, cursor de reproducción y salto por clic; mover (arrastre o flechas), dividir en el cursor, duplicar y eliminar clips; todo deshacible | Pruebas de dominio, sesión e interfaz; verificación real: tras dividir y mover un clip, la grabación de la salida mostró sonido en 0–2,0 s y 5,9–8,1 s, como en la edición |
 | Formas de onda en caché | Completo | Picos por medio en `cache/`; se reutilizan al reabrir aunque falte el audio | Prueba de sesión |
+| Catálogo de instrumentos | Parcial | 36 instrumentos (10 andinos) con claves, transposición, registro y programa GM; el plan pide al menos 60 | Pruebas de coherencia y de escritura transpuesta |
+| Grabado de partituras (MEI) | Completo (base) | Compases según el mapa de compás, silencios por pulso, puntillos, ligaduras entre compases, acordes, voces automáticas, alteraciones por armadura y compás, armadura y alturas transpuestas, barras por pulso, notas fuera de registro resaltadas | 11 pruebas; el MEI se valida con Verovio 6.4.1 sin avisos |
+| Editor de partituras | Parcial | Dibujo con Verovio dentro de la app; añadir instrumento del catálogo; escribir con el teclado (letras, duraciones, puntillo, silencio, sobrescritura, acordes), cambiar altura por grado, alteración u octava, seleccionar con clic, borrar; todo deshacible | 20 pruebas de interfaz con backend simulado; verificación en la app real |
+| Reproducción de partes de instrumento | Pendiente | Las notas escritas aún no suenan: falta el motor de síntesis/muestras (siguiente entregable) | — |
 | Reclasificar derechos | Completo | Cambio de estado deshacible desde la lista de derechos | Prueba de dominio y verificación manual |
 | Instalador Windows | Preparado, sin verificar | Flujo `installer.yml` que une backend y frontend | **No se ha ejecutado aún**; necesita acceso de lectura a AccordoFrontend (docs/instalador.md) |
 | Importación, partitura, multipista, IA | Pendiente | Fases 2 a 6 del plan | — |
@@ -38,6 +42,9 @@ Este documento es la referencia honesta de qué funciona. Si algo no aparece com
 | macOS | No | No |
 
 ## Limitaciones conocidas
+
+- Editor de partituras: sin tresillos ni otras agrupaciones irregulares, sin letras, dinámicas, articulaciones ni ligaduras de expresión todavía; la tablatura se dibuja como pentagrama normal; los cambios de tonalidad a mitad de compás se aplican desde el compás siguiente; las alteraciones se calculan por voz.
+- Se escribe en altura escrita: en instrumentos transpositores la letra pulsada es la nota escrita y el programa guarda la que suena.
 
 - En el editor de audio, la forma de onda de un clip se dibuja hasta 16 384 píxeles de ancho; con zoom alto en clips muy largos el resto del clip se ve sin forma de onda.
 - Aún no hay ajuste a rejilla de compases, fundidos, recorte de bordes con el ratón ni movimiento de clips entre pistas.
