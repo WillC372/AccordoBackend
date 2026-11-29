@@ -261,6 +261,54 @@ pub struct TransportView {
     pub device: Option<String>,
 }
 
+/// Notas tal como se interpretan: la dinámica vigente fija la intensidad,
+/// acento y marcato la refuerzan, staccato acorta a la mitad y el calderón
+/// alarga la nota.
+pub fn performed_notes(
+    project: &Project,
+    part: &accordo_domain::Part,
+    rate: u32,
+) -> Vec<SynthNote> {
+    use accordo_domain::Articulation as A;
+    let mut ordered: Vec<&accordo_domain::NoteEvent> = part.notes.iter().collect();
+    ordered.sort_by_key(|n| n.start);
+    let mut current: Option<accordo_domain::Dynamic> = None;
+    let mut out: Vec<SynthNote> = ordered
+        .into_iter()
+        .map(|n| {
+            if n.dynamic.is_some() {
+                current = n.dynamic;
+            }
+            let mut velocity = current.map_or(n.velocity, |d| d.velocity()) as u32;
+            if n.articulations
+                .iter()
+                .any(|a| matches!(a, A::Accent | A::Marcato))
+            {
+                velocity += 16;
+            }
+            let mut ticks = n.duration.0 as f64;
+            if n.articulations.contains(&A::Staccato) {
+                ticks *= 0.5;
+            }
+            if n.articulations.contains(&A::Fermata) {
+                ticks *= 1.5;
+            }
+            let start = project.tempo.tick_to_sample(n.start, rate);
+            let end = project
+                .tempo
+                .tick_to_sample(accordo_domain::Tick(n.start.0 + ticks.round() as u64), rate);
+            SynthNote {
+                start,
+                length: end.saturating_sub(start).max(1),
+                freq: accordo_audio::midi_to_freq(n.pitch.midi()),
+                velocity: velocity.min(127) as f32 / 127.0,
+            }
+        })
+        .collect();
+    out.sort_by_key(|n| n.start);
+    out
+}
+
 /// Timbre provisional según el instrumento.
 pub fn timbre_for(instrument_id: &str) -> Timbre {
     use accordo_domain::instruments::{Family, instrument};
@@ -331,22 +379,7 @@ pub fn build_graph(
         }
         let (notes, timbre) = match &t.part {
             Some(part) => {
-                let notes = part
-                    .notes
-                    .iter()
-                    .map(|n| {
-                        let start = project.tempo.tick_to_sample(n.start, rate);
-                        let end = project
-                            .tempo
-                            .tick_to_sample(accordo_domain::Tick(n.start.0 + n.duration.0), rate);
-                        SynthNote {
-                            start,
-                            length: end.saturating_sub(start).max(1),
-                            freq: accordo_audio::midi_to_freq(n.pitch.midi()),
-                            velocity: n.velocity as f32 / 127.0,
-                        }
-                    })
-                    .collect::<Vec<_>>();
+                let notes = performed_notes(project, part, rate);
                 (notes, timbre_for(&part.instrument_id))
             }
             None => (Vec::new(), Timbre::Wind),
@@ -1821,6 +1854,37 @@ mod tests {
             "audio.invalid_mode"
         );
         assert!(s.process_clip(track, clip, "stretch", 9.0, 0.0).is_err());
+    }
+
+    #[test]
+    fn dynamics_and_articulations_shape_playback() {
+        use accordo_domain::{Articulation, Dynamic, NoteEvent, SpelledPitch, Tick};
+        let mut p = Project::new("Interpretación", 0).unwrap();
+        let mut part = accordo_domain::instruments::instrument("andean.quena")
+            .unwrap()
+            .new_part();
+        let pitch = SpelledPitch::new(Step::A, 0, 4).unwrap();
+        let mut a = NoteEvent::new(Tick(0), Tick(960), pitch).unwrap();
+        a.dynamic = Some(Dynamic::P);
+        let mut b = NoteEvent::new(Tick(960), Tick(960), pitch).unwrap();
+        b.articulations = vec![Articulation::Staccato, Articulation::Accent];
+        let mut c = NoteEvent::new(Tick(1920), Tick(960), pitch).unwrap();
+        c.dynamic = Some(Dynamic::Ff);
+        for n in [a, b, c] {
+            part.insert_note(n);
+        }
+        let notes = performed_notes(&p, &part, 48_000);
+        assert!((notes[0].velocity - 49.0 / 127.0).abs() < 1e-6, "piano");
+        assert!(
+            (notes[1].velocity - 65.0 / 127.0).abs() < 1e-6,
+            "piano + acento"
+        );
+        assert_eq!(notes[1].length, 12_000, "staccato: media negra a 120 BPM");
+        assert!(
+            (notes[2].velocity - 112.0 / 127.0).abs() < 1e-6,
+            "fortissimo"
+        );
+        p.tracks.clear();
     }
 
     #[test]

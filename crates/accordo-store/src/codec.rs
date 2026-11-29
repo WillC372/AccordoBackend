@@ -149,8 +149,9 @@ pub fn write_project(tx: &Transaction<'_>, p: &Project) -> Result<(), StoreError
     )?;
     let mut note_stmt = tx.prepare(
         "INSERT INTO note_event(id, track_id, start_tick, duration_tick, step, alter_semis, octave,
-                                velocity, voice, staff, tie_to_next, status, confidence)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                velocity, voice, staff, tie_to_next, status, confidence,
+                                articulations, dynamic, lyric)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
     )?;
     let mut clip_stmt = tx.prepare(
         "INSERT INTO clip(id, track_id, ord, asset_id, start_frame, source_offset_frame,
@@ -193,7 +194,10 @@ pub fn write_project(tx: &Transaction<'_>, p: &Project) -> Result<(), StoreError
                     n.staff,
                     n.tie_to_next,
                     enum_str(&n.status)?,
-                    n.confidence.map(f64::from)
+                    n.confidence.map(f64::from),
+                    serde_json::to_string(&n.articulations)?,
+                    n.dynamic.map(|d| enum_str(&d)).transpose()?,
+                    n.lyric
                 ])?;
             }
         }
@@ -344,7 +348,7 @@ pub fn read_project(conn: &Connection) -> Result<Project, StoreError> {
     )?;
     let mut note_stmt = conn.prepare(
         "SELECT id, start_tick, duration_tick, step, alter_semis, octave, velocity, voice, staff,
-                tie_to_next, status, confidence
+                tie_to_next, status, confidence, articulations, dynamic, lyric
          FROM note_event WHERE track_id = ?1 ORDER BY start_tick, id",
     )?;
     let mut clip_stmt = conn.prepare(
@@ -384,6 +388,12 @@ pub fn read_project(conn: &Connection) -> Result<Project, StoreError> {
                         tie_to_next: n.get(9)?,
                         status: parse_enum(&n.get::<_, String>(10)?)?,
                         confidence: n.get::<_, Option<f64>>(11)?.map(|c| c as f32),
+                        articulations: serde_json::from_str(&n.get::<_, String>(12)?)?,
+                        dynamic: n
+                            .get::<_, Option<String>>(13)?
+                            .map(|d| parse_enum(&d))
+                            .transpose()?,
+                        lyric: n.get(14)?,
                     };
                     note.validate()?;
                     notes.push(note);

@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 
-use accordo_domain::{ClefSign, Mode, Project, Role, instruments};
+use accordo_domain::{Articulation, ClefSign, Mode, Project, Role, instruments};
 
 use super::{Accidental, BeamRole, LaidEvent, TieRole, layout_track, xml_escape};
 
@@ -257,6 +257,14 @@ pub fn export_project(project: &Project) -> Option<String> {
                                 );
                             }
                             for e in &layer.events {
+                                if let Some(d) = e.dynamic {
+                                    let _ = write!(
+                                        x,
+                                        r#"<direction placement="below"><direction-type><dynamics><{0}/></dynamics></direction-type><voice>{voice}</voice><staff>{1}</staff></direction>"#,
+                                        d.symbol(),
+                                        s + 1
+                                    );
+                                }
                                 write_event(&mut x, e, voice, s + 1, layout.is_percussion_staff(s));
                             }
                         }
@@ -353,7 +361,22 @@ fn write_event(x: &mut String, e: &LaidEvent, voice: usize, staff: usize, unpitc
                 let _ = write!(x, r#"<beam number="1">{role}</beam>"#);
             }
         }
-        if stop || start {
+        let marks: Vec<&str> = if i == 0 {
+            e.articulations
+                .iter()
+                .filter_map(|a| match a {
+                    Articulation::Staccato => Some("<staccato/>"),
+                    Articulation::Accent => Some("<accent/>"),
+                    Articulation::Tenuto => Some("<tenuto/>"),
+                    Articulation::Marcato => Some("<strong-accent/>"),
+                    Articulation::Fermata => None,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let fermata = i == 0 && e.articulations.contains(&Articulation::Fermata);
+        if stop || start || !marks.is_empty() || fermata {
             x.push_str("<notations>");
             if stop {
                 x.push_str(r#"<tied type="stop"/>"#);
@@ -361,7 +384,20 @@ fn write_event(x: &mut String, e: &LaidEvent, voice: usize, staff: usize, unpitc
             if start {
                 x.push_str(r#"<tied type="start"/>"#);
             }
+            if !marks.is_empty() {
+                let _ = write!(x, "<articulations>{}</articulations>", marks.concat());
+            }
+            if fermata {
+                x.push_str("<fermata/>");
+            }
             x.push_str("</notations>");
+        }
+        if let (0, Some(l)) = (i, &e.lyric) {
+            let _ = write!(
+                x,
+                r#"<lyric number="1"><syllabic>single</syllabic><text>{}</text></lyric>"#,
+                xml_escape(l)
+            );
         }
         x.push_str("</note>");
     }

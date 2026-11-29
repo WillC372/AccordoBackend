@@ -62,6 +62,11 @@ fn rich_project() -> Project {
         n.status = NoteStatus::Automatic;
         n.confidence = Some(0.25 * (i + 1) as f32);
         n.tie_to_next = i == 1;
+        if i == 0 {
+            n.articulations = vec![Articulation::Staccato, Articulation::Accent];
+            n.dynamic = Some(Dynamic::Mf);
+            n.lyric = Some("Ca".into());
+        }
         part.insert_note(n);
     }
     let mut charango = Track::new_instrument("Charango", part);
@@ -308,4 +313,38 @@ fn save_as_copies_media() {
     assert_ne!(loaded.id, project.id);
     assert_eq!(loaded.assets, project.assets);
     assert!(copy.missing_media(&loaded).is_empty());
+}
+
+#[test]
+fn migrates_v1_projects() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("viejo.accordo");
+    let mut project = rich_project();
+    for t in &mut project.tracks {
+        if let Some(p) = &mut t.part {
+            for n in &mut p.notes {
+                n.articulations.clear();
+                n.dynamic = None;
+                n.lyric = None;
+            }
+        }
+    }
+    let pkg = ProjectPackage::create(&path, &project).unwrap();
+    // Simular un archivo de la versión 1 del esquema.
+    pkg.conn
+        .execute_batch(
+            "ALTER TABLE note_event DROP COLUMN articulations;
+             ALTER TABLE note_event DROP COLUMN dynamic;
+             ALTER TABLE note_event DROP COLUMN lyric;
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    drop(pkg);
+    let reopened = ProjectPackage::open(&path).unwrap();
+    let version: u32 = reopened
+        .conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, schema::SCHEMA_VERSION);
+    assert_eq!(reopened.load().unwrap(), project);
 }

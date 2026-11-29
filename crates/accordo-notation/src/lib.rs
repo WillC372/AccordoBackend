@@ -230,6 +230,12 @@ pub struct LaidEvent {
     pub beam: Option<BeamRole>,
     /// Vacío = silencio.
     pub notes: Vec<LaidNote>,
+    /// Articulaciones (solo en el primer fragmento de la nota).
+    pub articulations: Vec<accordo_domain::Articulation>,
+    /// Dinámica que empieza aquí.
+    pub dynamic: Option<accordo_domain::Dynamic>,
+    /// Sílaba de la letra.
+    pub lyric: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -391,6 +397,21 @@ pub fn layout_track<'a>(project: &Project, track: &'a Track) -> Option<Layout<'a
                                 out_of_range: def.is_some_and(|d| !d.in_range(note.pitch.midi())),
                             });
                         }
+                        // Marcas de la nota solo en su primer fragmento.
+                        let first_piece = offset == 0;
+                        let mut articulations = Vec::new();
+                        let (mut dynamic, mut lyric) = (None, None);
+                        if first_piece {
+                            for n in &g.notes {
+                                for a in &n.articulations {
+                                    if !articulations.contains(a) {
+                                        articulations.push(*a);
+                                    }
+                                }
+                            }
+                            dynamic = g.notes.iter().find_map(|n| n.dynamic);
+                            lyric = g.notes.iter().find_map(|n| n.lyric.clone());
+                        }
                         events.push(LaidEvent {
                             pos: offset + g.start - ms,
                             ticks: *ticks,
@@ -398,6 +419,9 @@ pub fn layout_track<'a>(project: &Project, track: &'a Track) -> Option<Layout<'a
                             dots: *dots,
                             beam: None,
                             notes,
+                            articulations,
+                            dynamic,
+                            lyric,
                         });
                         offset += ticks;
                     }
@@ -448,6 +472,9 @@ fn push_rests(events: &mut Vec<LaidEvent>, pos: u64, len: u64, beat: u64, compou
             dots,
             beam: None,
             notes: Vec::new(),
+            articulations: Vec::new(),
+            dynamic: None,
+            lyric: None,
         });
         p += ticks;
     }
@@ -569,6 +596,7 @@ pub fn render_track(project: &Project, track: &Track) -> Option<ScoreRender> {
             mei.push_str("</scoreDef>");
         }
         let _ = write!(mei, r#"<measure n="{}" xml:id="m{}">"#, m + 1, m + 1);
+        let mut controls = String::new();
         for (s, layers) in measure.staves.iter().enumerate() {
             let _ = write!(mei, r#"<staff n="{}">"#, s + 1);
             for layer in layers {
@@ -581,6 +609,26 @@ pub fn render_track(project: &Project, track: &Track) -> Option<ScoreRender> {
                         mei.push_str("<beam>");
                     }
                     write_mei_event(&mut mei, e);
+                    if let Some(first) = e.notes.first() {
+                        let start = format!("#n{}_{}", first.id.simple(), first.offset);
+                        if let Some(d) = e.dynamic {
+                            let _ = write!(
+                                controls,
+                                r#"<dynam staff="{}" startid="{start}">{}</dynam>"#,
+                                s + 1,
+                                d.symbol()
+                            );
+                        }
+                        if e.articulations
+                            .contains(&accordo_domain::Articulation::Fermata)
+                        {
+                            let _ = write!(
+                                controls,
+                                r#"<fermata staff="{}" startid="{start}"/>"#,
+                                s + 1
+                            );
+                        }
+                    }
                     if e.beam == Some(BeamRole::End) {
                         mei.push_str("</beam>");
                     }
@@ -589,6 +637,7 @@ pub fn render_track(project: &Project, track: &Track) -> Option<ScoreRender> {
             }
             mei.push_str("</staff>");
         }
+        mei.push_str(&controls);
         mei.push_str("</measure>");
     }
     mei.push_str("</section></score></mdiv></body></music></mei>");
@@ -609,10 +658,26 @@ fn write_mei_event(mei: &mut String, e: &LaidEvent) {
         return;
     }
     let chord = e.notes.len() > 1;
+    let artic: Vec<&str> = e
+        .articulations
+        .iter()
+        .filter_map(|a| match a {
+            accordo_domain::Articulation::Staccato => Some("stacc"),
+            accordo_domain::Articulation::Accent => Some("acc"),
+            accordo_domain::Articulation::Tenuto => Some("ten"),
+            accordo_domain::Articulation::Marcato => Some("marc"),
+            accordo_domain::Articulation::Fermata => None,
+        })
+        .collect();
+    let artic_xml = if artic.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<artic artic="{}"/>"#, artic.join(" "))
+    };
     if chord {
-        let _ = write!(mei, r#"<chord dur="{}"{dots_attr}>"#, e.dur);
+        let _ = write!(mei, r#"<chord dur="{}"{dots_attr}>{artic_xml}"#, e.dur);
     }
-    for n in &e.notes {
+    for (i, n) in e.notes.iter().enumerate() {
         let accid = match n.accidental {
             Accidental::Shown(a) => format!(r#" accid="{}""#, accid_written(a)),
             Accidental::Implied(0) => String::new(),
@@ -624,9 +689,27 @@ fn write_mei_event(mei: &mut String, e: &LaidEvent) {
             Some(TieRole::End) => r#" tie="t""#,
             None => "",
         };
+        let mut children = String::new();
+        if !chord {
+            children.push_str(&artic_xml);
+        }
+        if i == 0 {
+            if let Some(l) = &e.lyric {
+                let _ = write!(
+                    children,
+                    r#"<verse n="1"><syl>{}</syl></verse>"#,
+                    xml_escape(l)
+                );
+            }
+        }
+        let close = if children.is_empty() {
+            "/>".to_owned()
+        } else {
+            format!(">{children}</note>")
+        };
         let _ = write!(
             mei,
-            r#"<note xml:id="n{}_{}" pname="{}" oct="{}"{}{}{}{}/>"#,
+            r#"<note xml:id="n{}_{}" pname="{}" oct="{}"{}{}{}{}{close}"#,
             n.id.simple(),
             n.offset,
             pname(n.written.step),

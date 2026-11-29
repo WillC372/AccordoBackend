@@ -226,6 +226,7 @@ pub fn import_musicxml(bytes: &[u8]) -> Result<ImportedScore, InteropError> {
         let mut measure_start: u64 = 0;
         let mut notes: Vec<NoteEvent> = Vec::new();
         let mut open_ties: HashMap<(u8, u8, u8), usize> = HashMap::new();
+        let mut pending_dynamic: Option<accordo_domain::Dynamic> = None;
 
         for (mi, measure) in part_node
             .children()
@@ -296,6 +297,16 @@ pub fn import_musicxml(bytes: &[u8]) -> Result<ImportedScore, InteropError> {
                         }
                     }
                     "direction" | "sound" => {
+                        if let Some(dyn_node) =
+                            el.descendants().find(|d| d.has_tag_name("dynamics"))
+                        {
+                            pending_dynamic = dyn_node
+                                .children()
+                                .filter(|c| c.is_element())
+                                .find_map(|c| {
+                                    accordo_domain::Dynamic::from_symbol(c.tag_name().name())
+                                });
+                        }
                         let sound = if el.has_tag_name("sound") {
                             Some(el)
                         } else {
@@ -398,6 +409,37 @@ pub fn import_musicxml(bytes: &[u8]) -> Result<ImportedScore, InteropError> {
                         let mut note = NoteEvent::new(Tick(start), Tick(ticks), pitch)
                             .map_err(|e| InteropError::Midi(e.to_string()))?;
                         note.voice = ((voice.max(1) - 1) % 4) + 1;
+                        if let Some(n) = child(el, "notations") {
+                            if let Some(a) = child(n, "articulations") {
+                                for c in a.children().filter(|c| c.is_element()) {
+                                    let art = match c.tag_name().name() {
+                                        "staccato" | "staccatissimo" => {
+                                            Some(accordo_domain::Articulation::Staccato)
+                                        }
+                                        "accent" => Some(accordo_domain::Articulation::Accent),
+                                        "tenuto" => Some(accordo_domain::Articulation::Tenuto),
+                                        "strong-accent" => {
+                                            Some(accordo_domain::Articulation::Marcato)
+                                        }
+                                        _ => None,
+                                    };
+                                    if let Some(art) = art {
+                                        note.articulations.push(art);
+                                    }
+                                }
+                            }
+                            if child(n, "fermata").is_some() {
+                                note.articulations
+                                    .push(accordo_domain::Articulation::Fermata);
+                            }
+                        }
+                        if let Some(l) = el.children().find(|c| c.has_tag_name("lyric")) {
+                            note.lyric =
+                                text(l, "text").map(str::to_owned).filter(|t| !t.is_empty());
+                        }
+                        if !is_chord {
+                            note.dynamic = pending_dynamic.take();
+                        }
                         note.staff = staff.min(staves_count - 1);
                         notes.push(note);
                         if ties.contains(&"start") {

@@ -29,6 +29,12 @@ fn sample_project() -> Project {
     ] {
         quena.insert_note(n);
     }
+    quena.notes[0].articulations = vec![
+        accordo_domain::Articulation::Staccato,
+        accordo_domain::Articulation::Fermata,
+    ];
+    quena.notes[0].dynamic = Some(accordo_domain::Dynamic::P);
+    quena.notes[0].lyric = Some("Huay".into());
     let mut piano = instruments::instrument("keys.piano").unwrap().new_part();
     piano.insert_note(note(0, 1920, Step::C, 0, 3));
     piano.insert_note(note(0, 1920, Step::E, -1, 4));
@@ -228,7 +234,14 @@ fn musicxml_roundtrip_from_notation_export() {
         let (a, b) = (orig.part.as_ref().unwrap(), got.part.as_ref().unwrap());
         assert_eq!(b.instrument_id, a.instrument_id, "{}", orig.name);
         assert_eq!(b.transposition, a.transposition);
-        let key = |n: &NoteEvent| (n.start.0, n.duration.0, n.pitch.to_string());
+        let key = |n: &NoteEvent| {
+            (
+                n.start.0,
+                n.duration.0,
+                n.pitch.to_string(),
+                format!("{:?}{:?}{:?}", n.articulations, n.dynamic, n.lyric),
+            )
+        };
         let mut want: Vec<_> = a.notes.iter().map(key).collect();
         let mut have: Vec<_> = b.notes.iter().map(key).collect();
         want.sort();

@@ -15,7 +15,8 @@ pub mod time;
 pub use command::{Command, History, TrackMix};
 pub use error::DomainError;
 pub use model::{
-    AssetRef, Clef, ClefSign, Clip, NoteEvent, NoteStatus, Part, Project, Staff, Track, TrackKind,
+    Articulation, AssetRef, Clef, ClefSign, Clip, Dynamic, NoteEvent, NoteStatus, Part, Project,
+    Staff, Track, TrackKind,
 };
 pub use pitch::{Interval, KeySignature, Mode, SpelledPitch, Step};
 pub use rights::{

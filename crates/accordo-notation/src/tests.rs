@@ -245,3 +245,40 @@ fn decompose_rules() {
     let parts = decompose(0, 1000, 960, false, false);
     assert_eq!(parts.iter().map(|p| p.2).sum::<u64>(), 990);
 }
+
+#[test]
+fn articulations_dynamics_and_lyrics() {
+    use accordo_domain::{Articulation, Dynamic};
+    let mut a = note(0, 960, Step::C, 0, 5);
+    a.articulations = vec![
+        Articulation::Staccato,
+        Articulation::Accent,
+        Articulation::Fermata,
+    ];
+    a.dynamic = Some(Dynamic::Mf);
+    a.lyric = Some("Ca<n>".into());
+    // Nota larga ligada: las marcas solo van en el primer fragmento.
+    let mut b = note(3 * 960, 1920, Step::D, 0, 5);
+    b.articulations = vec![Articulation::Tenuto];
+    let (p, t) = project_with("strings.violin", vec![a.clone(), b]);
+    let r = render_track(&p, &t).unwrap();
+    let m1 = measure(&r.mei, 1);
+    assert!(m1.contains(r#"<artic artic="stacc acc"/>"#), "{m1}");
+    assert!(
+        m1.contains(r#"<verse n="1"><syl>Ca&lt;n&gt;</syl></verse>"#),
+        "{m1}"
+    );
+    assert!(
+        m1.contains(&format!(
+            r##"<dynam staff="1" startid="#n{}_0">mf</dynam>"##,
+            a.id.simple()
+        )),
+        "{m1}"
+    );
+    assert!(m1.contains(r#"<fermata staff="1""#), "{m1}");
+    assert_eq!(
+        count(&r.mei, r#"artic="ten""#),
+        1,
+        "tenuto solo en el primer fragmento"
+    );
+}

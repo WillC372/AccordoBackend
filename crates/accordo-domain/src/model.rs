@@ -302,6 +302,88 @@ pub struct NoteEvent {
     pub status: NoteStatus,
     /// Confianza 0..=1 si proviene de un modelo.
     pub confidence: Option<f32>,
+    /// Articulaciones de la nota.
+    #[serde(default)]
+    pub articulations: Vec<Articulation>,
+    /// Indicación dinámica que empieza en esta nota.
+    #[serde(default)]
+    pub dynamic: Option<Dynamic>,
+    /// Sílaba de la letra (primera estrofa).
+    #[serde(default)]
+    pub lyric: Option<String>,
+}
+
+/// Articulaciones admitidas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Articulation {
+    Staccato,
+    Accent,
+    Tenuto,
+    Marcato,
+    Fermata,
+}
+
+/// Indicaciones dinámicas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dynamic {
+    Ppp,
+    Pp,
+    P,
+    Mp,
+    Mf,
+    F,
+    Ff,
+    Fff,
+    Sfz,
+}
+
+impl Dynamic {
+    /// Texto de la indicación ("mf").
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Dynamic::Ppp => "ppp",
+            Dynamic::Pp => "pp",
+            Dynamic::P => "p",
+            Dynamic::Mp => "mp",
+            Dynamic::Mf => "mf",
+            Dynamic::F => "f",
+            Dynamic::Ff => "ff",
+            Dynamic::Fff => "fff",
+            Dynamic::Sfz => "sfz",
+        }
+    }
+
+    pub fn from_symbol(s: &str) -> Option<Self> {
+        Some(match s {
+            "ppp" => Dynamic::Ppp,
+            "pp" => Dynamic::Pp,
+            "p" => Dynamic::P,
+            "mp" => Dynamic::Mp,
+            "mf" => Dynamic::Mf,
+            "f" => Dynamic::F,
+            "ff" => Dynamic::Ff,
+            "fff" => Dynamic::Fff,
+            "sfz" => Dynamic::Sfz,
+            _ => return None,
+        })
+    }
+
+    /// Velocidad MIDI equivalente para la reproducción.
+    pub fn velocity(self) -> u8 {
+        match self {
+            Dynamic::Ppp => 20,
+            Dynamic::Pp => 33,
+            Dynamic::P => 49,
+            Dynamic::Mp => 64,
+            Dynamic::Mf => 80,
+            Dynamic::F => 96,
+            Dynamic::Ff => 112,
+            Dynamic::Fff => 127,
+            Dynamic::Sfz => 120,
+        }
+    }
 }
 
 impl NoteEvent {
@@ -320,6 +402,9 @@ impl NoteEvent {
             tie_to_next: false,
             status: NoteStatus::Manual,
             confidence: None,
+            articulations: Vec::new(),
+            dynamic: None,
+            lyric: None,
         })
     }
 

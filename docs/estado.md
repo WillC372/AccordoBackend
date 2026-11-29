@@ -38,6 +38,7 @@ Este documento es la referencia honesta de qué funciona. Si algo no aparece com
 | Análisis de tonalidad y tempo | Completo (métodos clásicos) | Tonalidad de partes escritas y de audio (Krumhansl-Kessler), tempo de audio (autocorrelación de ataques), tres candidatos con confianza; aplicar es deshacible | Señales de prueba: Sol mayor, La menor, Re mayor, 92/120/140 BPM con error < 2 BPM |
 | Tema claro | Completo | Selector en la barra lateral; se recuerda | — |
 | Tempo y tono del audio | Completo | Por clip, no destructivo: tempo conservando afinación y tono conservando duración (Signalsmith Stretch) o velocidad tipo cinta; crea un medio nuevo, conserva el original y copia sus derechos; deshacible | Pruebas: 1,25× mantiene 440 Hz; +12 st da 880 Hz con la misma duración; cinta ×2 cambia ambos |
+| Dinámicas, articulaciones y letra | Completo (base) | Por nota: ppp–fff y sfz; staccato, acento, tenuto, marcato y calderón; una sílaba de letra (primera estrofa). Se graban, se exportan e importan en MusicXML y se oyen (intensidad, duración) | Pruebas de grabado, ida y vuelta MusicXML, migración de proyectos v1 y reproducción |
 | Reclasificar derechos | Completo | Cambio de estado deshacible desde la lista de derechos | Prueba de dominio y verificación manual |
 | Instalador Windows | Preparado, sin verificar | Flujo `installer.yml` que une backend y frontend | **No se ha ejecutado aún**; necesita acceso de lectura a AccordoFrontend (docs/instalador.md) |
 | Importación, partitura, multipista, IA | Pendiente | Fases 2 a 6 del plan | — |
@@ -52,7 +53,7 @@ Este documento es la referencia honesta de qué funciona. Si algo no aparece com
 
 ## Limitaciones conocidas
 
-- Editor de partituras: sin tresillos ni otras agrupaciones irregulares, sin letras, dinámicas, articulaciones ni ligaduras de expresión todavía; la tablatura se dibuja como pentagrama normal; los cambios de tonalidad a mitad de compás se aplican desde el compás siguiente; las alteraciones se calculan por voz.
+- Editor de partituras: sin tresillos ni otras agrupaciones irregulares ni ligaduras de expresión; letra de una sola estrofa y sin guiones entre sílabas; la tablatura se dibuja como pentagrama normal; los cambios de tonalidad a mitad de compás se aplican desde el compás siguiente; las alteraciones se calculan por voz.
 - Se escribe en altura escrita: en instrumentos transpositores la letra pulsada es la nota escrita y el programa guarda la que suena.
 
 - En el editor de audio, la forma de onda de un clip se dibuja hasta 16 384 píxeles de ancho; con zoom alto en clips muy largos el resto del clip se ve sin forma de onda.
