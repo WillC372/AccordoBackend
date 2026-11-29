@@ -301,7 +301,8 @@ impl ProjectPackage {
         if !dest.is_file() {
             let tmp = dest.with_extension("partial");
             fs::copy(source, &tmp)?;
-            fs::File::open(&tmp)?.sync_all()?;
+            // En Windows, FlushFileBuffers exige un manejador con permiso de escritura.
+            fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()?;
             fs::rename(&tmp, &dest)?;
         }
         Ok(AssetRef {
