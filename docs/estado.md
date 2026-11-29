@@ -23,6 +23,8 @@ Este documento es la referencia honesta de qué funciona. Si algo no aparece com
 | Tema claro | Parcial | Tokens listos; falta el selector en Configuración | — |
 | Importación de audio | Completo | WAV, FLAC, MP3, OGG/Vorbis y AIFF; se valida decodificando antes de copiar; límite de 3 h; la grabación queda como «procedencia desconocida» hasta clasificarla | Pruebas con archivos generados y con archivos falsos |
 | Reproducción de audio | Completo (básica) | Motor en tiempo real sin bloqueos; remuestreo a la frecuencia del dispositivo; mezcla con volumen, silencio y solo; transporte con reproducir, pausa, detener y barra espaciadora | Pruebas de mezcla al sample; verificación real: tono de 440 Hz reproducido por la app y grabado desde un dispositivo virtual midió 439,6 Hz con el nivel esperado |
+| Editor de audio multipista (base) | Completo (base) | Línea de tiempo con regla, zoom (10–400 px/s), formas de onda, cursor de reproducción y salto por clic; mover (arrastre o flechas), dividir en el cursor, duplicar y eliminar clips; todo deshacible | Pruebas de dominio, sesión e interfaz; verificación real: tras dividir y mover un clip, la grabación de la salida mostró sonido en 0–2,0 s y 5,9–8,1 s, como en la edición |
+| Formas de onda en caché | Completo | Picos por medio en `cache/`; se reutilizan al reabrir aunque falte el audio | Prueba de sesión |
 | Reclasificar derechos | Completo | Cambio de estado deshacible desde la lista de derechos | Prueba de dominio y verificación manual |
 | Instalador Windows | Preparado, sin verificar | Flujo `installer.yml` que une backend y frontend | **No se ha ejecutado aún**; necesita acceso de lectura a AccordoFrontend (docs/instalador.md) |
 | Importación, partitura, multipista, IA | Pendiente | Fases 2 a 6 del plan | — |
@@ -36,6 +38,9 @@ Este documento es la referencia honesta de qué funciona. Si algo no aparece com
 | macOS | No | No |
 
 ## Limitaciones conocidas
+
+- En el editor de audio, la forma de onda de un clip se dibuja hasta 16 384 píxeles de ancho; con zoom alto en clips muy largos el resto del clip se ve sin forma de onda.
+- Aún no hay ajuste a rejilla de compases, fundidos, recorte de bordes con el ratón ni movimiento de clips entre pistas.
 
 - El audio se decodifica completo en memoria (unos 23 MB por minuto estéreo a 48 kHz). La lectura en streaming desde disco llegará con el editor multipista (Fase 2).
 - La primera vez que se pulsa Reproducir se abre el dispositivo y se prepara el audio, lo que puede tardar un momento con archivos largos.
