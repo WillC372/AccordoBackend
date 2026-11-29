@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+authors = ["ACCORDO contributors"]
+license = "LicenseRef-ACCORDO-Pending"
+repository = "https://github.com/OWNER/accordo"
+
+[workspace.dependencies]
+accordo-domain = { path = "crates/accordo-domain" }
+accordo-store = { path = "crates/accordo-store" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+flate2 = "1"
+sha2 = "0.10"
+hex = "0.4"
+proptest = "1"
+tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

@@ -1,0 +1,646 @@
+//! Comandos del dominio con deshacer/rehacer.
+//!
+//! Cada comando, al aplicarse, devuelve su inverso exacto. Si falla, el
+//! proyecto queda intacto (los comandos compuestos revierten lo aplicado).
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::error::DomainError;
+use crate::model::{NoteEvent, Project, Track};
+use crate::pitch::Interval;
+use crate::rights::{Contributor, RightsRecord};
+use crate::time::{KeyChange, Tick, TimeSignature};
+
+/// Parámetros de mezcla de una pista.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TrackMix {
+    pub volume_db: f32,
+    pub pan: f32,
+    pub mute: bool,
+    pub solo: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Command {
+    SetTitle {
+        title: String,
+    },
+    SetDescription {
+        description: String,
+    },
+    AddTrack {
+        index: usize,
+        track: Box<Track>,
+    },
+    RemoveTrack {
+        id: Uuid,
+    },
+    RenameTrack {
+        id: Uuid,
+        name: String,
+    },
+    SetTrackMix {
+        id: Uuid,
+        mix: TrackMix,
+    },
+    InsertNote {
+        track: Uuid,
+        note: NoteEvent,
+    },
+    RemoveNote {
+        track: Uuid,
+        note_id: Uuid,
+    },
+    ReplaceNote {
+        track: Uuid,
+        note: NoteEvent,
+    },
+    TransposePart {
+        track: Uuid,
+        interval: Interval,
+    },
+    SetTempo {
+        at: Tick,
+        bpm: f64,
+    },
+    RemoveTempo {
+        at: Tick,
+    },
+    SetMeter {
+        bar: u32,
+        signature: TimeSignature,
+    },
+    RemoveMeter {
+        bar: u32,
+    },
+    SetKey {
+        change: KeyChange,
+    },
+    RemoveKey {
+        at: Tick,
+    },
+    AddContributor {
+        contributor: Contributor,
+    },
+    RemoveContributor {
+        id: Uuid,
+    },
+    AddRights {
+        record: RightsRecord,
+    },
+    RemoveRights {
+        id: Uuid,
+    },
+    /// Varios comandos como una sola acción de deshacer.
+    Batch {
+        label: String,
+        commands: Vec<Command>,
+    },
+}
+
+impl Command {
+    /// Clave estable para mostrar el comando en el historial (traducible).
+    pub fn label_key(&self) -> &str {
+        match self {
+            Self::SetTitle { .. } => "cmd.set_title",
+            Self::SetDescription { .. } => "cmd.set_description",
+            Self::AddTrack { .. } => "cmd.add_track",
+            Self::RemoveTrack { .. } => "cmd.remove_track",
+            Self::RenameTrack { .. } => "cmd.rename_track",
+            Self::SetTrackMix { .. } => "cmd.set_track_mix",
+            Self::InsertNote { .. } => "cmd.insert_note",
+            Self::RemoveNote { .. } => "cmd.remove_note",
+            Self::ReplaceNote { .. } => "cmd.edit_note",
+            Self::TransposePart { .. } => "cmd.transpose_part",
+            Self::SetTempo { .. } => "cmd.set_tempo",
+            Self::RemoveTempo { .. } => "cmd.remove_tempo",
+            Self::SetMeter { .. } => "cmd.set_meter",
+            Self::RemoveMeter { .. } => "cmd.remove_meter",
+            Self::SetKey { .. } => "cmd.set_key",
+            Self::RemoveKey { .. } => "cmd.remove_key",
+            Self::AddContributor { .. } => "cmd.add_contributor",
+            Self::RemoveContributor { .. } => "cmd.remove_contributor",
+            Self::AddRights { .. } => "cmd.add_rights",
+            Self::RemoveRights { .. } => "cmd.remove_rights",
+            Self::Batch { label, .. } => label,
+        }
+    }
+
+    /// Aplica el comando y devuelve su inverso. En caso de error el proyecto no cambia.
+    pub fn apply(self, p: &mut Project) -> Result<Command, DomainError> {
+        Ok(match self {
+            Self::SetTitle { title } => {
+                if title.trim().is_empty() {
+                    return Err(DomainError::EmptyTitle);
+                }
+                Self::SetTitle {
+                    title: std::mem::replace(&mut p.title, title),
+                }
+            }
+            Self::SetDescription { description } => Self::SetDescription {
+                description: std::mem::replace(&mut p.description, description),
+            },
+            Self::AddTrack { index, track } => {
+                if index > p.tracks.len() {
+                    return Err(DomainError::IndexOutOfRange(index));
+                }
+                if p.tracks.iter().any(|t| t.id == track.id) {
+                    return Err(DomainError::DuplicateTrack(track.id));
+                }
+                if let Some(part) = &track.part {
+                    for n in &part.notes {
+                        n.validate()?;
+                    }
+                }
+                let id = track.id;
+                p.tracks.insert(index, *track);
+                Self::RemoveTrack { id }
+            }
+            Self::RemoveTrack { id } => {
+                let index = p.track_index(id)?;
+                let track = Box::new(p.tracks.remove(index));
+                Self::AddTrack { index, track }
+            }
+            Self::RenameTrack { id, name } => {
+                let t = p.track_mut(id)?;
+                Self::RenameTrack {
+                    id,
+                    name: std::mem::replace(&mut t.name, name),
+                }
+            }
+            Self::SetTrackMix { id, mix } => {
+                if !(-96.0..=12.0).contains(&mix.volume_db) {
+                    return Err(DomainError::InvalidVolume(mix.volume_db));
+                }
+                if !(-1.0..=1.0).contains(&mix.pan) {
+                    return Err(DomainError::InvalidPan(mix.pan));
+                }
+                let t = p.track_mut(id)?;
+                let old = TrackMix {
+                    volume_db: t.volume_db,
+                    pan: t.pan,
+                    mute: t.mute,
+                    solo: t.solo,
+                };
+                t.volume_db = mix.volume_db;
+                t.pan = mix.pan;
+                t.mute = mix.mute;
+                t.solo = mix.solo;
+                Self::SetTrackMix { id, mix: old }
+            }
+            Self::InsertNote { track, note } => {
+                note.validate()?;
+                let part = p.track_mut(track)?.part_mut()?;
+                let note_id = note.id;
+                part.insert_note(note);
+                Self::RemoveNote { track, note_id }
+            }
+            Self::RemoveNote { track, note_id } => {
+                let part = p.track_mut(track)?.part_mut()?;
+                let i = part.note_index(note_id)?;
+                Self::InsertNote {
+                    track,
+                    note: part.notes.remove(i),
+                }
+            }
+            Self::ReplaceNote { track, note } => {
+                note.validate()?;
+                let part = p.track_mut(track)?.part_mut()?;
+                let i = part.note_index(note.id)?;
+                let old = part.notes.remove(i);
+                part.insert_note(note);
+                Self::ReplaceNote { track, note: old }
+            }
+            Self::TransposePart { track, interval } => {
+                let part = p.track_mut(track)?.part_mut()?;
+                // Calcular todo antes de modificar: o se transpone todo o nada.
+                let new_pitches = part
+                    .notes
+                    .iter()
+                    .map(|n| n.pitch.transpose(interval))
+                    .collect::<Result<Vec<_>, _>>()?;
+                for (n, pitch) in part.notes.iter_mut().zip(new_pitches) {
+                    n.pitch = pitch;
+                }
+                Self::TransposePart {
+                    track,
+                    interval: interval.inverse(),
+                }
+            }
+            Self::SetTempo { at, bpm } => match p.tempo.set(at, bpm)? {
+                Some(old) => Self::SetTempo { at, bpm: old },
+                None => Self::RemoveTempo { at },
+            },
+            Self::RemoveTempo { at } => Self::SetTempo {
+                at,
+                bpm: p.tempo.remove(at)?,
+            },
+            Self::SetMeter { bar, signature } => {
+                TimeSignature::new(signature.numerator, signature.denominator)?;
+                match p.meter.set(bar, signature) {
+                    Some(old) => Self::SetMeter {
+                        bar,
+                        signature: old,
+                    },
+                    None => Self::RemoveMeter { bar },
+                }
+            }
+            Self::RemoveMeter { bar } => {
+                let signature = p
+                    .meter
+                    .remove(bar)
+                    .ok_or(DomainError::InvalidTimeSignature(0, 0))?;
+                Self::SetMeter { bar, signature }
+            }
+            Self::SetKey { change } => {
+                crate::pitch::KeySignature::new(change.key.fifths, change.key.mode)?;
+                let at = change.at;
+                match p.keys.set(change) {
+                    Some(old) => Self::SetKey { change: old },
+                    None => Self::RemoveKey { at },
+                }
+            }
+            Self::RemoveKey { at } => {
+                let change = p
+                    .keys
+                    .remove(at)
+                    .ok_or(DomainError::InvalidKeySignature(0))?;
+                Self::SetKey { change }
+            }
+            Self::AddContributor { contributor } => {
+                let id = contributor.id;
+                p.contributors.push(contributor);
+                Self::RemoveContributor { id }
+            }
+            Self::RemoveContributor { id } => {
+                let i = p
+                    .contributors
+                    .iter()
+                    .position(|c| c.id == id)
+                    .ok_or(DomainError::IndexOutOfRange(0))?;
+                Self::AddContributor {
+                    contributor: p.contributors.remove(i),
+                }
+            }
+            Self::AddRights { record } => {
+                let id = record.id;
+                p.rights.push(record);
+                Self::RemoveRights { id }
+            }
+            Self::RemoveRights { id } => {
+                let i = p
+                    .rights
+                    .iter()
+                    .position(|r| r.id == id)
+                    .ok_or(DomainError::IndexOutOfRange(0))?;
+                Self::AddRights {
+                    record: p.rights.remove(i),
+                }
+            }
+            Self::Batch { label, commands } => {
+                let mut inverses: Vec<Command> = Vec::with_capacity(commands.len());
+                for cmd in commands {
+                    match cmd.apply(p) {
+                        Ok(inv) => inverses.push(inv),
+                        Err(e) => {
+                            // Revertir lo aplicado, en orden inverso.
+                            for inv in inverses.into_iter().rev() {
+                                inv.apply(p)
+                                    .expect("inverse of an applied command must apply");
+                            }
+                            return Err(e);
+                        }
+                    }
+                }
+                inverses.reverse();
+                Self::Batch {
+                    label,
+                    commands: inverses,
+                }
+            }
+        })
+    }
+}
+
+struct Entry {
+    command: Command,
+    /// Identificador del estado que se alcanza al aplicar `command`.
+    state: u64,
+}
+
+/// Historial de deshacer/rehacer con detección de cambios sin guardar.
+pub struct History {
+    undo: Vec<Entry>,
+    redo: Vec<Entry>,
+    current: u64,
+    next_id: u64,
+    saved: Option<u64>,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl History {
+    pub fn new() -> Self {
+        Self {
+            undo: Vec::new(),
+            redo: Vec::new(),
+            current: 0,
+            next_id: 1,
+            saved: Some(0),
+        }
+    }
+
+    /// Ejecuta un comando y lo registra para deshacer.
+    pub fn execute(&mut self, project: &mut Project, command: Command) -> Result<(), DomainError> {
+        let inverse = command.apply(project)?;
+        let before = self.current;
+        self.current = self.next_id;
+        self.next_id += 1;
+        self.undo.push(Entry {
+            command: inverse,
+            state: before,
+        });
+        self.redo.clear();
+        Ok(())
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    pub fn undo(&mut self, project: &mut Project) -> Result<bool, DomainError> {
+        let Some(entry) = self.undo.pop() else {
+            return Ok(false);
+        };
+        match entry.command.apply(project) {
+            Ok(redo_cmd) => {
+                self.redo.push(Entry {
+                    command: redo_cmd,
+                    state: self.current,
+                });
+                self.current = entry.state;
+                Ok(true)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn redo(&mut self, project: &mut Project) -> Result<bool, DomainError> {
+        let Some(entry) = self.redo.pop() else {
+            return Ok(false);
+        };
+        let undo_cmd = entry.command.apply(project)?;
+        self.undo.push(Entry {
+            command: undo_cmd,
+            state: self.current,
+        });
+        self.current = entry.state;
+        Ok(true)
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.saved = Some(self.current);
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.saved != Some(self.current)
+    }
+
+    pub fn undo_label(&self) -> Option<&str> {
+        self.undo.last().map(|e| e.command.label_key())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Clef, Part, Staff};
+    use crate::pitch::{SpelledPitch, Step};
+    use proptest::prelude::*;
+
+    fn project_with_track() -> (Project, Uuid) {
+        let mut p = Project::new("Prueba", 0).unwrap();
+        let part = Part::new(
+            "andean.quena",
+            vec![Staff {
+                clef: Clef::TREBLE,
+                lines: 5,
+            }],
+        );
+        let t = Track::new_instrument("Quena", part);
+        let id = t.id;
+        p.tracks.push(t);
+        (p, id)
+    }
+
+    fn note(start: u64, step: Step, alter: i8, octave: i8) -> NoteEvent {
+        NoteEvent::new(
+            Tick(start),
+            Tick(480),
+            SpelledPitch::new(step, alter, octave).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn undo_redo_restores_exact_state() {
+        let (mut p, track) = project_with_track();
+        let original = p.clone();
+        let mut h = History::new();
+        assert!(!h.is_dirty());
+        h.execute(
+            &mut p,
+            Command::InsertNote {
+                track,
+                note: note(0, Step::G, 0, 4),
+            },
+        )
+        .unwrap();
+        h.execute(
+            &mut p,
+            Command::InsertNote {
+                track,
+                note: note(480, Step::A, 0, 4),
+            },
+        )
+        .unwrap();
+        h.execute(
+            &mut p,
+            Command::TransposePart {
+                track,
+                interval: Interval::MAJOR_SECOND,
+            },
+        )
+        .unwrap();
+        h.execute(
+            &mut p,
+            Command::SetTempo {
+                at: Tick(1920),
+                bpm: 90.0,
+            },
+        )
+        .unwrap();
+        let edited = p.clone();
+        assert!(h.is_dirty());
+        assert_eq!(
+            p.tracks[0].part.as_ref().unwrap().notes[0]
+                .pitch
+                .to_string(),
+            "A4"
+        );
+
+        while h.undo(&mut p).unwrap() {}
+        assert_eq!(p, original);
+        assert!(!h.is_dirty());
+        while h.redo(&mut p).unwrap() {}
+        assert_eq!(p, edited);
+    }
+
+    #[test]
+    fn dirty_tracking_after_save_and_branch() {
+        let (mut p, _) = project_with_track();
+        let mut h = History::new();
+        h.execute(&mut p, Command::SetTitle { title: "A".into() })
+            .unwrap();
+        h.mark_saved();
+        assert!(!h.is_dirty());
+        h.undo(&mut p).unwrap();
+        assert!(h.is_dirty());
+        h.execute(&mut p, Command::SetTitle { title: "B".into() })
+            .unwrap();
+        assert!(
+            h.is_dirty(),
+            "el estado guardado quedó en una rama descartada"
+        );
+    }
+
+    #[test]
+    fn failing_batch_leaves_project_untouched() {
+        let (mut p, track) = project_with_track();
+        let before = p.clone();
+        let result = Command::Batch {
+            label: "cmd.test".into(),
+            commands: vec![
+                Command::SetTitle {
+                    title: "Nuevo".into(),
+                },
+                Command::InsertNote {
+                    track,
+                    note: note(0, Step::C, 0, 5),
+                },
+                Command::RemoveTrack { id: Uuid::new_v4() }, // falla
+            ],
+        }
+        .apply(&mut p);
+        assert!(result.is_err());
+        assert_eq!(p, before);
+    }
+
+    #[test]
+    fn transpose_is_all_or_nothing() {
+        let (mut p, track) = project_with_track();
+        let mut h = History::new();
+        h.execute(
+            &mut p,
+            Command::InsertNote {
+                track,
+                note: note(0, Step::C, 0, 4),
+            },
+        )
+        .unwrap();
+        h.execute(
+            &mut p,
+            Command::InsertNote {
+                track,
+                note: note(480, Step::G, 0, 9),
+            },
+        )
+        .unwrap();
+        let before = p.clone();
+        // Subir una cuarta saca Sol9 del rango MIDI: no debe cambiar nada.
+        assert!(
+            h.execute(
+                &mut p,
+                Command::TransposePart {
+                    track,
+                    interval: Interval::PERFECT_FOURTH
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(p, before);
+    }
+
+    #[test]
+    fn notes_stay_sorted() {
+        let (mut p, track) = project_with_track();
+        let mut h = History::new();
+        for start in [960, 0, 480] {
+            h.execute(
+                &mut p,
+                Command::InsertNote {
+                    track,
+                    note: note(start, Step::E, 0, 4),
+                },
+            )
+            .unwrap();
+        }
+        let starts: Vec<u64> = p.tracks[0]
+            .part
+            .as_ref()
+            .unwrap()
+            .notes
+            .iter()
+            .map(|n| n.start.0)
+            .collect();
+        assert_eq!(starts, vec![0, 480, 960]);
+    }
+
+    #[test]
+    fn command_serializes() {
+        let cmd = Command::SetTempo {
+            at: Tick(0),
+            bpm: 96.0,
+        };
+        let json = serde_json::to_string(&cmd).unwrap();
+        assert_eq!(json, r#"{"type":"set_tempo","at":0,"bpm":96.0}"#);
+        assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), cmd);
+    }
+
+    proptest! {
+        #[test]
+        fn random_edit_sequences_undo_to_original(ops in prop::collection::vec((0u8..4, 0u64..20, 0usize..7), 1..40)) {
+            let (mut p, track) = project_with_track();
+            let original = p.clone();
+            let mut h = History::new();
+            for (op, pos, step) in ops {
+                let steps = [Step::C, Step::D, Step::E, Step::F, Step::G, Step::A, Step::B];
+                let cmd = match op {
+                    0 => Command::InsertNote { track, note: note(pos * 240, steps[step], 0, 4) },
+                    1 => Command::SetTempo { at: Tick(pos * 960), bpm: 60.0 + pos as f64 },
+                    2 => Command::TransposePart { track, interval: Interval::new(step as i8 - 3, [ -5, -3, -2, 0, 2, 4, 5][step]) },
+                    _ => {
+                        let notes = &p.tracks[0].part.as_ref().unwrap().notes;
+                        match notes.get(pos as usize % notes.len().max(1)) {
+                            Some(n) => Command::RemoveNote { track, note_id: n.id },
+                            None => continue,
+                        }
+                    }
+                };
+                let _ = h.execute(&mut p, cmd);
+            }
+            while h.undo(&mut p).unwrap() {}
+            prop_assert_eq!(p, original);
+        }
+    }
+}
