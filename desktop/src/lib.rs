@@ -209,6 +209,30 @@ async fn separate_clip(
 }
 
 #[tauri::command]
+fn start_recording(
+    state: State<'_, Shared>,
+    play_along: bool,
+) -> ApiResult<session::RecordingView> {
+    lock(&state)?.start_recording(play_along)
+}
+
+#[tauri::command]
+fn recording_status(state: State<'_, Shared>) -> ApiResult<session::RecordingView> {
+    Ok(lock(&state)?.recording_status())
+}
+
+#[tauri::command]
+fn stop_recording(state: State<'_, Shared>) -> ApiResult<ProjectView> {
+    lock(&state)?.stop_recording()
+}
+
+#[tauri::command]
+fn cancel_recording(state: State<'_, Shared>) -> ApiResult<()> {
+    lock(&state)?.cancel_recording();
+    Ok(())
+}
+
+#[tauri::command]
 fn practice_report(
     state: State<'_, Shared>,
     track_id: Uuid,
@@ -342,6 +366,10 @@ pub fn run() {
             practice_report,
             transcribe_clip,
             separate_clip,
+            start_recording,
+            recording_status,
+            stop_recording,
+            cancel_recording,
             import_midi,
             export_midi,
             import_score,

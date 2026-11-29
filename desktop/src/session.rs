@@ -225,6 +225,18 @@ pub struct Session {
     transcriber: Option<Arc<accordo_ai::transcribe::Transcriber>>,
     /// Modelo de separación, cargado la primera vez que se usa.
     separator: Option<Arc<accordo_ai::separate::Separator>>,
+    /// Grabación en curso y el instante (s) de la línea de tiempo donde empezó.
+    recording: Option<(accordo_audio::Recorder, f64)>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingView {
+    pub recording: bool,
+    pub seconds: f64,
+    /// Pico de entrada (0..1) desde la consulta anterior.
+    pub peak: f32,
+    pub device: Option<String>,
 }
 
 /// Separación de un clip, preparada con la sesión bloqueada y ejecutada sin bloquearla.
@@ -551,6 +563,7 @@ impl Session {
             peaks: HashMap::new(),
             transcriber: None,
             separator: None,
+            recording: None,
         }
     }
 
@@ -692,6 +705,7 @@ impl Session {
     }
 
     pub fn close_project(&mut self) -> ApiResult<()> {
+        self.recording = None;
         if let Some(o) = self.open.take() {
             // Cerrar sin guardar descarta también el autoguardado: la interfaz
             // pide confirmación antes de llamar aquí si hay cambios.
@@ -1740,6 +1754,150 @@ impl Session {
         }
     }
 
+    /// Empieza a grabar desde la entrada predeterminada en la posición del
+    /// cursor. Con `play_along`, reproduce el proyecto a la vez (sin
+    /// compensación de latencia: puede haber un desfase de algunos ms).
+    pub fn start_recording(&mut self, play_along: bool) -> ApiResult<RecordingView> {
+        self.current()?;
+        if self.recording.is_some() {
+            return Err(ApiError::new(
+                "audio.already_recording",
+                "already recording",
+            ));
+        }
+        let start = self
+            .audio
+            .as_ref()
+            .map(|e| {
+                let s = e.state();
+                s.position_frames as f64 / s.sample_rate as f64
+            })
+            .unwrap_or(0.0);
+        let recorder = accordo_audio::Recorder::start()?;
+        self.recording = Some((recorder, start));
+        if play_along {
+            // Sin salida de audio se graba igualmente.
+            if let Ok(e) = self.engine() {
+                e.play();
+            }
+        }
+        Ok(self.recording_status())
+    }
+
+    pub fn recording_status(&self) -> RecordingView {
+        match &self.recording {
+            Some((r, _)) => {
+                let st = r.status();
+                RecordingView {
+                    recording: true,
+                    seconds: st.seconds,
+                    peak: st.peak,
+                    device: Some(r.device_name().to_owned()),
+                }
+            }
+            None => RecordingView {
+                recording: false,
+                seconds: 0.0,
+                peak: 0.0,
+                device: None,
+            },
+        }
+    }
+
+    /// Detiene la grabación y la añade como pista nueva.
+    pub fn stop_recording(&mut self) -> ApiResult<ProjectView> {
+        let (recorder, start) = self
+            .recording
+            .take()
+            .ok_or_else(|| ApiError::new("audio.not_recording", "not recording"))?;
+        let device = recorder.device_name().to_owned();
+        let audio = recorder.finish();
+        if let Some(e) = &self.audio {
+            e.pause();
+        }
+        self.add_recording(audio, start, &device)
+    }
+
+    pub fn cancel_recording(&mut self) {
+        self.recording = None;
+        if let Some(e) = &self.audio {
+            e.pause();
+        }
+    }
+
+    /// Añade una toma como pista de audio nueva que empieza en `start_seconds`.
+    /// Sus derechos quedan como «desconocidos» hasta que el usuario los clasifique.
+    pub fn add_recording(
+        &mut self,
+        audio: AudioBuffer,
+        start_seconds: f64,
+        device: &str,
+    ) -> ApiResult<ProjectView> {
+        if audio.frames() == 0 {
+            return Err(ApiError::new(
+                "audio.empty_recording",
+                "nothing was recorded",
+            ));
+        }
+        let o = self.current_mut()?;
+        let n = o
+            .project
+            .tracks
+            .iter()
+            .filter(|t| t.name.starts_with("Grabación"))
+            .count()
+            + 1;
+        let name = format!("Grabación {n}");
+        let tmp = o.pkg.root().join("cache").join(format!("{name}.wav"));
+        accordo_interop::write_wav(&tmp, &audio.left, &audio.right, audio.sample_rate)?;
+        let imported = o.pkg.import_media(&tmp);
+        let _ = fs::remove_file(&tmp);
+        let mut asset = imported?;
+        asset.sample_rate = Some(audio.sample_rate);
+        asset.channels = Some(2);
+        asset.frames = Some(audio.frames() as u64);
+        let rate = o.project.sample_rate as u64;
+        let mut track = Track::new_audio(name);
+        track.color = (o.project.tracks.len() % 8) as u8;
+        track.clips.push(Clip {
+            id: Uuid::new_v4(),
+            asset_id: asset.id,
+            start_frame: (start_seconds.max(0.0) * rate as f64).round() as u64,
+            source_offset_frame: 0,
+            length_frames: (audio.frames() as u64 * rate).div_ceil(audio.sample_rate as u64),
+            gain_db: 0.0,
+        });
+        let rights = RightsRecord {
+            id: Uuid::new_v4(),
+            subject: RightsSubject::Asset(asset.id),
+            layer: RightsLayer::Recording,
+            status: RightsStatus::Unknown,
+            attribution: None,
+            source: Some(format!("Grabación con {device}")),
+            notes: None,
+        };
+        let index = o.project.tracks.len();
+        let sha = asset.sha256.clone();
+        o.history.execute(
+            &mut o.project,
+            Command::Batch {
+                label: "cmd.record".into(),
+                commands: vec![
+                    Command::AddAsset { asset },
+                    Command::AddTrack {
+                        index,
+                        track: Box::new(track),
+                    },
+                    Command::AddRights { record: rights },
+                ],
+            },
+        )?;
+        let rate = audio.sample_rate;
+        self.buffers.insert((sha, rate), Arc::new(audio));
+        self.sync_audio();
+        self.view()
+    }
+
     pub fn play(&mut self) -> ApiResult<TransportView> {
         self.current()?;
         self.engine()?.play();
@@ -2073,6 +2231,46 @@ mod tests {
         let v = s.undo().unwrap();
         assert_eq!(v.tracks.len(), 1);
         assert!(!v.tracks[0].mute);
+    }
+
+    #[test]
+    fn recordings_become_audio_tracks_at_the_cursor() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Grabación").unwrap();
+        assert!(!s.recording_status().recording);
+        assert_eq!(s.stop_recording().unwrap_err().code, "audio.not_recording");
+        let take = accordo_audio::recorder::deinterleave(&vec![0.25f32; 48_000], 1, 48_000);
+        assert_eq!(
+            s.add_recording(
+                accordo_audio::recorder::deinterleave(&[], 1, 44_100),
+                0.0,
+                "Mic"
+            )
+            .unwrap_err()
+            .code,
+            "audio.empty_recording"
+        );
+        let v = s.add_recording(take.clone(), 2.0, "Micrófono USB").unwrap();
+        assert_eq!(v.tracks[0].name, "Grabación 1");
+        assert_eq!(v.tracks[0].clips[0].start_frame, 96_000);
+        assert_eq!(v.tracks[0].clips[0].length_frames, 48_000);
+        assert_eq!(v.rights[0].status, RightsStatus::Unknown);
+        assert_eq!(
+            v.rights[0].source.as_deref(),
+            Some("Grabación con Micrófono USB")
+        );
+        assert_eq!(v.undo_label.as_deref(), Some("cmd.record"));
+        let v = s.add_recording(take, 0.0, "Mic").unwrap();
+        assert_eq!(v.tracks[1].name, "Grabación 2");
+        // El audio grabado suena en la mezcla.
+        let o = s.open.as_ref().unwrap();
+        let out = build_graph(&o.project, o.pkg.root(), 48_000, &mut HashMap::new()).render_all();
+        // 0,25 con panorama centrado (−3 dB) ≈ 0,177.
+        assert!(
+            (out.peak() - 0.25 * std::f32::consts::FRAC_1_SQRT_2).abs() < 0.01,
+            "{}",
+            out.peak()
+        );
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod decode;
 pub mod engine;
 pub mod mixer;
 pub mod peaks;
+pub mod recorder;
 pub mod resample;
 pub mod stretch;
 pub mod synth;
@@ -19,6 +20,7 @@ pub use decode::{AudioInfo, decode_file, probe_file};
 pub use engine::{AudioEngine, TransportState};
 pub use mixer::{MixClip, MixGraph, MixTrack, db_to_gain};
 pub use peaks::{FRAMES_PER_PEAK, Peaks};
+pub use recorder::{Recorder, RecorderStatus};
 pub use synth::{SynthNote, Timbre, midi_to_freq};
 
 use thiserror::Error;
