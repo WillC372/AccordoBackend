@@ -1,6 +1,6 @@
 # Estado de ACCORDO
 
-Última actualización: 29 de noviembre de 2026 · Fase 1 (Fundamentos) en curso. El código se divide en AccordoBackend (este repositorio) y AccordoFrontend.
+Última actualización: 29 de noviembre de 2026 · Base funcional completa (sin IA de separación, transcripción ni composición). El código se divide en AccordoBackend (este repositorio) y AccordoFrontend.
 
 Este documento es la referencia honesta de qué funciona. Si algo no aparece como **Completo**, no debe considerarse disponible.
 
@@ -10,7 +10,7 @@ Este documento es la referencia honesta de qué funciona. Si algo no aparece com
 | --- | --- | --- | --- |
 | Modelo de tiempo (tics, tempo, compás, tonalidad) | Completo | 960 PPQ; conversión tic ↔ segundo ↔ muestra; cambios de tempo y compás; modulaciones | Pruebas unitarias y por propiedades |
 | Alturas deletreadas y transposición | Completo | Conserva Do♯ ≠ Re♭; intervalos diatónicos; reescritura enarmónica de tonalidades teóricas; deletreo por contexto tonal | 10 pruebas, incluidas propiedades sobre todas las tonalidades |
-| Claves | Completo en el modelo | Sol, Fa, Do en 1.ª–5.ª línea, 8va baja, percusión, tablatura | Sin dibujo todavía (editor de partituras: Fase 2) |
+| Claves | Completo | Sol, Fa, Do en 1.ª–5.ª línea, 8va baja, percusión, tablatura (dibujada como pentagrama normal) | Pruebas de grabado |
 | Deshacer/rehacer | Completo | Cada comando devuelve su inverso exacto; comandos compuestos atómicos | Prueba por propiedades: secuencias aleatorias de hasta 40 ediciones, deshechas, vuelven al estado original |
 | Registro de derechos y política de exportación | Completo (reglas v1) | Capas de derechos separadas; arreglista ≠ compositor; reglas por estado y propósito | 5 pruebas; no es asesoría legal |
 | Formato .accordo | Completo | SQLite con migraciones; medios por hash; creación atómica; rechazo de versiones más nuevas | 10 pruebas, incluida transacción interrumpida |
@@ -20,19 +20,18 @@ Este documento es la referencia honesta de qué funciona. Si algo no aparece com
 | Proyectos recientes | Completo | Marca los que ya no existen | Prueba en la sesión y verificación manual |
 | Interfaz: bienvenida y espacio de proyecto | Parcial | Crear/abrir, propiedades musicales, pistas de audio, transporte, créditos, derechos, versiones, atajos (Ctrl+N/O/S/Z/Y, Espacio) | 7 pruebas de UI con IPC **simulado**; verificación manual de la app real en Linux |
 | Sistema de diseño | Completo (base) | En AccordoFrontend: tokens oscuro/claro con contraste AA verificado; fuentes OFL incluidas | 52 pruebas de contraste |
-| Tema claro | Parcial | Tokens listos; falta el selector en Configuración | — |
 | Importación de audio | Completo | WAV, FLAC, MP3, OGG/Vorbis y AIFF; se valida decodificando antes de copiar; límite de 3 h; la grabación queda como «procedencia desconocida» hasta clasificarla | Pruebas con archivos generados y con archivos falsos |
 | Reproducción de audio | Completo (básica) | Motor en tiempo real sin bloqueos; remuestreo a la frecuencia del dispositivo; mezcla con volumen, silencio y solo; transporte con reproducir, pausa, detener y barra espaciadora | Pruebas de mezcla al sample; verificación real: tono de 440 Hz reproducido por la app y grabado desde un dispositivo virtual midió 439,6 Hz con el nivel esperado |
 | Editor de audio multipista (base) | Completo (base) | Línea de tiempo con regla, zoom (10–400 px/s), formas de onda, cursor de reproducción y salto por clic; mover (arrastre o flechas), dividir en el cursor, duplicar y eliminar clips; todo deshacible | Pruebas de dominio, sesión e interfaz; verificación real: tras dividir y mover un clip, la grabación de la salida mostró sonido en 0–2,0 s y 5,9–8,1 s, como en la edición |
 | Formas de onda en caché | Completo | Picos por medio en `cache/`; se reutilizan al reabrir aunque falte el audio | Prueba de sesión |
 | Catálogo de instrumentos | Completo | 69 instrumentos, 18 andinos y tradicionales (incluidos tiple, bandola, cuatro llanero, gaita y marimba de chonta), con claves, transposición, registro y programa GM; registros tradicionales marcados para validar | Pruebas de coherencia y de escritura transpuesta |
 | Grabado de partituras (MEI) | Completo (base) | Compases según el mapa de compás, silencios por pulso, puntillos, ligaduras entre compases, acordes, voces automáticas, alteraciones por armadura y compás, armadura y alturas transpuestas, barras por pulso, notas fuera de registro resaltadas | 11 pruebas; el MEI se valida con Verovio 6.4.1 sin avisos |
-| Editor de partituras | Parcial | Dibujo con Verovio dentro de la app; añadir instrumento del catálogo; escribir con el teclado (letras, duraciones, puntillo, silencio, sobrescritura, acordes), cambiar altura por grado, alteración u octava, seleccionar con clic, borrar; todo deshacible | 20 pruebas de interfaz con backend simulado; verificación en la app real |
+| Editor de partituras | Parcial | Dibujo con Verovio dentro de la app; añadir instrumento del catálogo; escribir con el teclado (letras, duraciones, puntillo, silencio, sobrescritura, acordes), cambiar altura por grado, alteración u octava, seleccionar con clic, borrar; marcas de la nota (articulaciones, dinámica y letra sílaba a sílaba con L y Enter); todo deshacible | 21 pruebas de interfaz con backend simulado; verificación en la app real |
 | Reproducción de partes de instrumento | Parcial | Sintetizador provisional propio (sin muestras): timbre por familia (pulsado, viento, teclado, frotado, metal, percusión), sigue el mapa de tempo; no imita el sonido real de cada instrumento | Pruebas: La4 escrito suena a 440 Hz en el instante correcto; render por bloques idéntico al completo |
 | Importar y exportar MIDI | Completo | SMF tipo 0 y 1: tempo, compases, tonalidades, pistas por canal, programa GM → instrumento del catálogo, deletreo reconstruido por tonalidad; importar es una sola acción deshacible y registra la procedencia como desconocida | Prueba de ida y vuelta, archivo tipo 0, archivos inválidos |
 | Exportar mezcla WAV | Completo | 24 bits, renderizado fuera de línea de audio y notas | Prueba de sesión y lectura del WAV |
 | Partitura a PDF | Parcial | Mediante el diálogo de impresión del sistema («Microsoft Print to PDF» en Windows) | Sin verificar en Windows |
-| MusicXML | Completo (base) | Exportación 4.0 desde la misma disposición que el grabado (partes, claves, transposición, ligaduras, barras, alteraciones, tempo, créditos) e importación de .musicxml/.xml/.mxl (acordes, voces, pentagramas, ligaduras, armaduras, compases, transposición, tempo); se ignoran adornos, letras, dinámicas y articulaciones | Ida y vuelta completa; archivo al estilo de otro editor; Verovio lee el MusicXML exportado sin avisos |
+| MusicXML | Completo (base) | Exportación 4.0 desde la misma disposición que el grabado (partes, claves, transposición, ligaduras, barras, alteraciones, tempo, créditos) e importación de .musicxml/.xml/.mxl (acordes, voces, pentagramas, ligaduras, armaduras, compases, transposición, tempo, dinámicas, articulaciones, calderón y letra); se ignoran adornos, ligaduras de expresión y otras marcas | Ida y vuelta completa; archivo al estilo de otro editor; Verovio lee el MusicXML exportado sin avisos |
 | Transportar el proyecto | Completo | Todas las partes y tonalidades en una acción; reescritura enarmónica si la tonalidad sería teórica | Prueba: Do♯ mayor + 2.ª mayor → Mi♭ mayor |
 | Cambiar instrumento | Completo | Claves y transposición del nuevo instrumento, cambio de octava opcional con recuento de notas fuera de registro y recomendación | Pruebas de dominio, sesión e interfaz |
 | Análisis de tonalidad y tempo | Completo (métodos clásicos) | Tonalidad de partes escritas y de audio (Krumhansl-Kessler), tempo de audio (autocorrelación de ataques), tres candidatos con confianza; aplicar es deshacible | Señales de prueba: Sol mayor, La menor, Re mayor, 92/120/140 BPM con error < 2 BPM |
@@ -41,7 +40,9 @@ Este documento es la referencia honesta de qué funciona. Si algo no aparece com
 | Dinámicas, articulaciones y letra | Completo (base) | Por nota: ppp–fff y sfz; staccato, acento, tenuto, marcato y calderón; una sílaba de letra (primera estrofa). Se graban, se exportan e importan en MusicXML y se oyen (intensidad, duración) | Pruebas de grabado, ida y vuelta MusicXML, migración de proyectos v1 y reproducción |
 | Reclasificar derechos | Completo | Cambio de estado deshacible desde la lista de derechos | Prueba de dominio y verificación manual |
 | Instalador Windows | Preparado, sin verificar | Flujo `installer.yml` que une backend y frontend | **No se ha ejecutado aún**; necesita acceso de lectura a AccordoFrontend (docs/instalador.md) |
-| Importación, partitura, multipista, IA | Pendiente | Fases 2 a 6 del plan | — |
+| Aprender: informe de estudio | Completo (heurístico) | Por parte: notas usadas, tesitura (80 % del tiempo), registro del instrumento y notas fuera de él, ataques por segundo, pasaje más denso con sus compases y botón para escucharlo, salto mayor, nivel de dificultad 1–5 con sus cuatro factores y recomendaciones (tempo de estudio sugerido, aislar el pasaje, saltos, registro extremo) | 5 pruebas del cálculo y 2 de interfaz; verificación en la app real. **No** validado por pedagogos: no considera digitación, respiración ni técnica |
+| Separación de fuentes, transcripción de audio a partitura, composición y arreglos con IA | Pendiente | Requieren modelos locales con licencia comercial compatible y pruebas de calidad; no se ha integrado ninguno | — |
+| Grabación desde micrófono | Pendiente | — | — |
 
 ## Plataformas
 

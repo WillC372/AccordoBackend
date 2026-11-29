@@ -10,6 +10,7 @@ license.workspace = true
 accordo-domain.workspace = true
 rustfft = "6"
 serde.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

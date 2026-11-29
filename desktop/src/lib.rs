@@ -164,6 +164,14 @@ fn add_instrument_track(state: State<'_, Shared>, instrument_id: String) -> ApiR
 }
 
 #[tauri::command]
+fn practice_report(
+    state: State<'_, Shared>,
+    track_id: Uuid,
+) -> ApiResult<accordo_analysis::practice::PracticeReport> {
+    lock(&state)?.practice_report(track_id)
+}
+
+#[tauri::command]
 fn score_view(state: State<'_, Shared>, track_id: Uuid) -> ApiResult<session::ScoreView> {
     lock(&state)?.score_view(track_id)
 }
@@ -286,6 +294,7 @@ pub fn run() {
             instrument_catalog,
             add_instrument_track,
             score_view,
+            practice_report,
             import_midi,
             export_midi,
             import_score,

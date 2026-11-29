@@ -9,6 +9,7 @@ dependencies = [
  "accordo-domain",
  "rustfft",
  "serde",
+ "uuid",
 ]
 
 [[package]]

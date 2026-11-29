@@ -979,6 +979,24 @@ impl Session {
     }
 
     /// Partitura de una pista de instrumento.
+    /// Informe de estudio (módulo Aprender) de una parte.
+    pub fn practice_report(
+        &self,
+        track_id: Uuid,
+    ) -> ApiResult<accordo_analysis::practice::PracticeReport> {
+        let o = self.current()?;
+        let track = o.project.track(track_id)?;
+        let part = track
+            .part
+            .as_ref()
+            .ok_or(DomainError::TrackHasNoPart(track_id))?;
+        Ok(accordo_analysis::practice::practice_report(
+            part,
+            &o.project.tempo,
+            &o.project.meter,
+        ))
+    }
+
     pub fn score_view(&self, track_id: Uuid) -> ApiResult<ScoreView> {
         let o = self.current()?;
         let track = o.project.track(track_id)?;
@@ -1608,6 +1626,12 @@ mod tests {
             note: note.clone(),
         })
         .unwrap();
+        let report = s.practice_report(track).unwrap();
+        assert_eq!(report.note_count, 1);
+        assert_eq!(report.instrument_range, Some((67, 98)));
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["recommendations"][0]["code"], "unvalidated_instrument");
+        assert_eq!(json["noteCount"], 1);
         let score = s.score_view(track).unwrap();
         assert_eq!(score.notes, vec![note.clone()]);
         assert_eq!(score.measure_bounds.len(), 5);

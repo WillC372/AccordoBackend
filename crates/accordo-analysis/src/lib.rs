@@ -6,6 +6,8 @@
 //! certezas. Funcionan bien con música tonal y pulso estable; pierden
 //! precisión con modulaciones frecuentes, rubato o música atonal.
 
+pub mod practice;
+
 use std::sync::Arc;
 
 use accordo_domain::{KeySignature, Mode, NoteEvent};
