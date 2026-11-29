@@ -308,9 +308,13 @@ pub struct NoteEvent {
     /// Indicación dinámica que empieza en esta nota.
     #[serde(default)]
     pub dynamic: Option<Dynamic>,
-    /// Sílaba de la letra (primera estrofa).
+    /// Sílaba de la letra (primera estrofa). Un guion final («Huay-») la une
+    /// con la sílaba siguiente.
     #[serde(default)]
     pub lyric: Option<String>,
+    /// Ligadura de expresión desde esta nota hasta la nota indicada (de la misma parte).
+    #[serde(default)]
+    pub slur_to: Option<Uuid>,
 }
 
 /// Articulaciones admitidas.
@@ -405,6 +409,7 @@ impl NoteEvent {
             articulations: Vec::new(),
             dynamic: None,
             lyric: None,
+            slur_to: None,
         })
     }
 

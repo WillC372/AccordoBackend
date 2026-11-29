@@ -150,8 +150,8 @@ pub fn write_project(tx: &Transaction<'_>, p: &Project) -> Result<(), StoreError
     let mut note_stmt = tx.prepare(
         "INSERT INTO note_event(id, track_id, start_tick, duration_tick, step, alter_semis, octave,
                                 velocity, voice, staff, tie_to_next, status, confidence,
-                                articulations, dynamic, lyric)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                                articulations, dynamic, lyric, slur_to)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
     )?;
     let mut clip_stmt = tx.prepare(
         "INSERT INTO clip(id, track_id, ord, asset_id, start_frame, source_offset_frame,
@@ -197,7 +197,8 @@ pub fn write_project(tx: &Transaction<'_>, p: &Project) -> Result<(), StoreError
                     n.confidence.map(f64::from),
                     serde_json::to_string(&n.articulations)?,
                     n.dynamic.map(|d| enum_str(&d)).transpose()?,
-                    n.lyric
+                    n.lyric,
+                    n.slur_to.map(|s| s.to_string())
                 ])?;
             }
         }
@@ -348,7 +349,7 @@ pub fn read_project(conn: &Connection) -> Result<Project, StoreError> {
     )?;
     let mut note_stmt = conn.prepare(
         "SELECT id, start_tick, duration_tick, step, alter_semis, octave, velocity, voice, staff,
-                tie_to_next, status, confidence, articulations, dynamic, lyric
+                tie_to_next, status, confidence, articulations, dynamic, lyric, slur_to
          FROM note_event WHERE track_id = ?1 ORDER BY start_tick, id",
     )?;
     let mut clip_stmt = conn.prepare(
@@ -394,6 +395,10 @@ pub fn read_project(conn: &Connection) -> Result<Project, StoreError> {
                             .map(|d| parse_enum(&d))
                             .transpose()?,
                         lyric: n.get(14)?,
+                        slur_to: n
+                            .get::<_, Option<String>>(15)?
+                            .map(|s| uuid(&s))
+                            .transpose()?,
                     };
                     note.validate()?;
                     notes.push(note);

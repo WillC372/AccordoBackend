@@ -69,6 +69,9 @@ fn rich_project() -> Project {
         }
         part.insert_note(n);
     }
+    // Ligadura de expresión de la primera a la última nota.
+    let last = part.notes.last().unwrap().id;
+    part.notes[0].slur_to = Some(last);
     let mut charango = Track::new_instrument("Charango", part);
     charango.volume_db = -3.5;
     charango.pan = 0.25;
@@ -326,6 +329,7 @@ fn migrates_v1_projects() {
                 n.articulations.clear();
                 n.dynamic = None;
                 n.lyric = None;
+                n.slur_to = None;
             }
         }
     }
@@ -336,6 +340,7 @@ fn migrates_v1_projects() {
             "ALTER TABLE note_event DROP COLUMN articulations;
              ALTER TABLE note_event DROP COLUMN dynamic;
              ALTER TABLE note_event DROP COLUMN lyric;
+             ALTER TABLE note_event DROP COLUMN slur_to;
              PRAGMA user_version = 1;",
         )
         .unwrap();

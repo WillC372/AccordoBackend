@@ -234,8 +234,13 @@ pub struct LaidEvent {
     pub articulations: Vec<accordo_domain::Articulation>,
     /// Dinámica que empieza aquí.
     pub dynamic: Option<accordo_domain::Dynamic>,
-    /// Sílaba de la letra.
+    /// Sílaba de la letra (sin el guion final).
     pub lyric: Option<String>,
+    /// Posición de la sílaba en la palabra, como en MusicXML: "single",
+    /// "begin", "middle" o "end".
+    pub syllabic: Option<&'static str>,
+    /// Ligaduras de expresión que empiezan aquí: id de la nota final.
+    pub slurs: Vec<uuid::Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -401,7 +406,14 @@ pub fn layout_track<'a>(project: &Project, track: &'a Track) -> Option<Layout<'a
                         let first_piece = offset == 0;
                         let mut articulations = Vec::new();
                         let (mut dynamic, mut lyric) = (None, None);
+                        let mut slurs = Vec::new();
                         if first_piece {
+                            slurs = g
+                                .notes
+                                .iter()
+                                .filter_map(|n| n.slur_to)
+                                .filter(|to| part.notes.iter().any(|n| n.id == *to))
+                                .collect();
                             for n in &g.notes {
                                 for a in &n.articulations {
                                     if !articulations.contains(a) {
@@ -422,6 +434,8 @@ pub fn layout_track<'a>(project: &Project, track: &'a Track) -> Option<Layout<'a
                             articulations,
                             dynamic,
                             lyric,
+                            syllabic: None,
+                            slurs,
                         });
                         offset += ticks;
                     }
@@ -454,6 +468,7 @@ pub fn layout_track<'a>(project: &Project, track: &'a Track) -> Option<Layout<'a
             staves: laid_staves,
         });
     }
+    assign_syllables(&mut measures, staff_count);
     Some(Layout {
         part,
         def,
@@ -475,8 +490,45 @@ fn push_rests(events: &mut Vec<LaidEvent>, pos: u64, len: u64, beat: u64, compou
             articulations: Vec::new(),
             dynamic: None,
             lyric: None,
+            syllabic: None,
+            slurs: Vec::new(),
         });
         p += ticks;
+    }
+}
+
+/// Une las sílabas por voz: una sílaba que termina en «-» continúa en la
+/// siguiente sílaba de la misma voz (aunque esté en otro compás).
+fn assign_syllables(measures: &mut [LaidMeasure], staff_count: usize) {
+    for s in 0..staff_count {
+        let layers = measures
+            .iter()
+            .map(|m| m.staves.get(s).map_or(0, Vec::len))
+            .max()
+            .unwrap_or(0);
+        for li in 0..layers {
+            let mut continues = false;
+            for m in measures.iter_mut() {
+                let Some(layer) = m.staves.get_mut(s).and_then(|l| l.get_mut(li)) else {
+                    continue;
+                };
+                for e in &mut layer.events {
+                    let Some(text) = e.lyric.take() else {
+                        continue;
+                    };
+                    let word = text.trim_end_matches('-');
+                    let hyphen = word.len() < text.len() && !word.is_empty();
+                    e.syllabic = Some(match (continues, hyphen) {
+                        (false, false) => "single",
+                        (false, true) => "begin",
+                        (true, true) => "middle",
+                        (true, false) => "end",
+                    });
+                    e.lyric = Some(if hyphen { word.to_owned() } else { text });
+                    continues = hyphen;
+                }
+            }
+        }
     }
 }
 
@@ -619,6 +671,14 @@ pub fn render_track(project: &Project, track: &Track) -> Option<ScoreRender> {
                                 d.symbol()
                             );
                         }
+                        for end in &e.slurs {
+                            let _ = write!(
+                                controls,
+                                r##"<slur staff="{}" startid="{start}" endid="#n{}_0"/>"##,
+                                s + 1,
+                                end.simple()
+                            );
+                        }
                         if e.articulations
                             .contains(&accordo_domain::Articulation::Fermata)
                         {
@@ -695,9 +755,15 @@ fn write_mei_event(mei: &mut String, e: &LaidEvent) {
         }
         if i == 0 {
             if let Some(l) = &e.lyric {
+                let attrs = match e.syllabic {
+                    Some("begin") => r#" wordpos="i" con="d""#,
+                    Some("middle") => r#" wordpos="m" con="d""#,
+                    Some("end") => r#" wordpos="t""#,
+                    _ => "",
+                };
                 let _ = write!(
                     children,
-                    r#"<verse n="1"><syl>{}</syl></verse>"#,
+                    r#"<verse n="1"><syl{attrs}>{}</syl></verse>"#,
                     xml_escape(l)
                 );
             }

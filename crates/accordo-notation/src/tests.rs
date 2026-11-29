@@ -282,3 +282,36 @@ fn articulations_dynamics_and_lyrics() {
         "tenuto solo en el primer fragmento"
     );
 }
+
+#[test]
+fn slurs_and_hyphenated_syllables() {
+    let mut a = note(0, 960, Step::C, 0, 5);
+    let b = note(960, 960, Step::D, 0, 5);
+    let mut c = note(3840, 960, Step::E, 0, 5);
+    a.slur_to = Some(c.id);
+    a.lyric = Some("Can-".into());
+    let mut b2 = b.clone();
+    b2.lyric = Some("ta-".into());
+    c.lyric = Some("ré".into());
+    let (p, t) = project_with("strings.violin", vec![a.clone(), b2, c.clone()]);
+    let r = render_track(&p, &t).unwrap();
+    let m1 = measure(&r.mei, 1);
+    // La ligadura empieza en el compás 1 y termina en la nota del compás 2.
+    assert!(
+        m1.contains(&format!(
+            r##"<slur staff="1" startid="#n{}_0" endid="#n{}_0"/>"##,
+            a.id.simple(),
+            c.id.simple()
+        )),
+        "{m1}"
+    );
+    assert!(m1.contains(r#"<syl wordpos="i" con="d">Can</syl>"#), "{m1}");
+    assert!(m1.contains(r#"<syl wordpos="m" con="d">ta</syl>"#), "{m1}");
+    // La palabra continúa en el compás siguiente.
+    assert!(measure(&r.mei, 2).contains(r#"<syl wordpos="t">ré</syl>"#));
+    // Una ligadura hacia una nota que ya no existe se ignora.
+    let mut lone = note(0, 960, Step::C, 0, 5);
+    lone.slur_to = Some(uuid::Uuid::new_v4());
+    let (p, t) = project_with("strings.violin", vec![lone]);
+    assert!(!render_track(&p, &t).unwrap().mei.contains("<slur"));
+}

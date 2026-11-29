@@ -131,6 +131,15 @@ pub fn export_project(project: &Project) -> Option<String> {
     x.push_str("</part-list>");
 
     for (i, (_, layout)) in layouts.iter().enumerate() {
+        // Números de ligadura de expresión (1..6, rotando), por nota final.
+        let mut slur_numbers = std::collections::HashMap::new();
+        let mut next = 0u8;
+        for n in &layout.part.notes {
+            if let Some(to) = n.slur_to {
+                slur_numbers.insert(to, next % 6 + 1);
+                next += 1;
+            }
+        }
         let _ = write!(x, r#"<part id="P{}">"#, i + 1);
         let part = layout.part;
         let staff_count = part.staves.len().max(1);
@@ -265,7 +274,14 @@ pub fn export_project(project: &Project) -> Option<String> {
                                         s + 1
                                     );
                                 }
-                                write_event(&mut x, e, voice, s + 1, layout.is_percussion_staff(s));
+                                write_event(
+                                    &mut x,
+                                    e,
+                                    voice,
+                                    s + 1,
+                                    layout.is_percussion_staff(s),
+                                    &slur_numbers,
+                                );
                             }
                         }
                     }
@@ -293,7 +309,14 @@ pub fn export_project(project: &Project) -> Option<String> {
     Some(x)
 }
 
-fn write_event(x: &mut String, e: &LaidEvent, voice: usize, staff: usize, unpitched: bool) {
+fn write_event(
+    x: &mut String,
+    e: &LaidEvent,
+    voice: usize,
+    staff: usize,
+    unpitched: bool,
+    slur_numbers: &std::collections::HashMap<uuid::Uuid, u8>,
+) {
     let dots = "<dot/>".repeat(e.dots as usize);
     if e.notes.is_empty() {
         let _ = write!(
@@ -376,8 +399,22 @@ fn write_event(x: &mut String, e: &LaidEvent, voice: usize, staff: usize, unpitc
             Vec::new()
         };
         let fermata = i == 0 && e.articulations.contains(&Articulation::Fermata);
-        if stop || start || !marks.is_empty() || fermata {
+        let mut slurs = String::new();
+        if n.offset == 0 {
+            if let Some(no) = slur_numbers.get(&n.id) {
+                let _ = write!(slurs, r#"<slur type="stop" number="{no}"/>"#);
+            }
+        }
+        if i == 0 {
+            for end in &e.slurs {
+                if let Some(no) = slur_numbers.get(end) {
+                    let _ = write!(slurs, r#"<slur type="start" number="{no}"/>"#);
+                }
+            }
+        }
+        if stop || start || !marks.is_empty() || fermata || !slurs.is_empty() {
             x.push_str("<notations>");
+            x.push_str(&slurs);
             if stop {
                 x.push_str(r#"<tied type="stop"/>"#);
             }
@@ -395,7 +432,8 @@ fn write_event(x: &mut String, e: &LaidEvent, voice: usize, staff: usize, unpitc
         if let (0, Some(l)) = (i, &e.lyric) {
             let _ = write!(
                 x,
-                r#"<lyric number="1"><syllabic>single</syllabic><text>{}</text></lyric>"#,
+                r#"<lyric number="1"><syllabic>{}</syllabic><text>{}</text></lyric>"#,
+                e.syllabic.unwrap_or("single"),
                 xml_escape(l)
             );
         }

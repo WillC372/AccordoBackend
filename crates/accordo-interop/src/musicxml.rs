@@ -226,6 +226,7 @@ pub fn import_musicxml(bytes: &[u8]) -> Result<ImportedScore, InteropError> {
         let mut measure_start: u64 = 0;
         let mut notes: Vec<NoteEvent> = Vec::new();
         let mut open_ties: HashMap<(u8, u8, u8), usize> = HashMap::new();
+        let mut open_slurs: HashMap<String, usize> = HashMap::new();
         let mut pending_dynamic: Option<accordo_domain::Dynamic> = None;
 
         for (mi, measure) in part_node
@@ -434,14 +435,42 @@ pub fn import_musicxml(bytes: &[u8]) -> Result<ImportedScore, InteropError> {
                             }
                         }
                         if let Some(l) = el.children().find(|c| c.has_tag_name("lyric")) {
-                            note.lyric =
-                                text(l, "text").map(str::to_owned).filter(|t| !t.is_empty());
+                            // Sílaba que continúa: se guarda con guion final.
+                            let hyphen = matches!(text(l, "syllabic"), Some("begin" | "middle"));
+                            note.lyric = text(l, "text").filter(|t| !t.is_empty()).map(|t| {
+                                if hyphen {
+                                    format!("{t}-")
+                                } else {
+                                    t.to_owned()
+                                }
+                            });
+                        }
+                        let slur_marks: Vec<(&str, &str)> = child(el, "notations")
+                            .map(|n| {
+                                n.children()
+                                    .filter(|c| c.has_tag_name("slur"))
+                                    .map(|c| {
+                                        (
+                                            c.attribute("type").unwrap_or(""),
+                                            c.attribute("number").unwrap_or("1"),
+                                        )
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        for (_, no) in slur_marks.iter().filter(|(t, _)| *t == "stop") {
+                            if let Some(from) = open_slurs.remove(*no) {
+                                notes[from].slur_to = Some(note.id);
+                            }
                         }
                         if !is_chord {
                             note.dynamic = pending_dynamic.take();
                         }
                         note.staff = staff.min(staves_count - 1);
                         notes.push(note);
+                        for (_, no) in slur_marks.iter().filter(|(t, _)| *t == "start") {
+                            open_slurs.insert(no.to_string(), notes.len() - 1);
+                        }
                         if ties.contains(&"start") {
                             open_ties.insert(key, notes.len() - 1);
                         }

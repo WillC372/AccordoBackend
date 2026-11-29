@@ -34,7 +34,9 @@ fn sample_project() -> Project {
         accordo_domain::Articulation::Fermata,
     ];
     quena.notes[0].dynamic = Some(accordo_domain::Dynamic::P);
-    quena.notes[0].lyric = Some("Huay".into());
+    quena.notes[0].lyric = Some("Huay-".into());
+    quena.notes[1].lyric = Some("no".into());
+    quena.notes[0].slur_to = Some(quena.notes[2].id);
     let mut piano = instruments::instrument("keys.piano").unwrap().new_part();
     piano.insert_note(note(0, 1920, Step::C, 0, 3));
     piano.insert_note(note(0, 1920, Step::E, -1, 4));
@@ -208,6 +210,9 @@ fn musicxml_roundtrip_from_notation_export() {
     assert!(
         xml.contains("<transpose><diatonic>-1</diatonic><chromatic>-2</chromatic></transpose>")
     );
+    assert!(xml.contains(r#"<slur type="start" number="1"/>"#));
+    assert!(xml.contains(r#"<syllabic>begin</syllabic><text>Huay</text>"#));
+    assert!(xml.contains(r#"<syllabic>end</syllabic><text>no</text>"#));
     let imported = musicxml::import_musicxml(xml.as_bytes()).unwrap();
 
     assert!((imported.tempo[0].bpm - 96.0).abs() < 0.01);
@@ -234,16 +239,24 @@ fn musicxml_roundtrip_from_notation_export() {
         let (a, b) = (orig.part.as_ref().unwrap(), got.part.as_ref().unwrap());
         assert_eq!(b.instrument_id, a.instrument_id, "{}", orig.name);
         assert_eq!(b.transposition, a.transposition);
-        let key = |n: &NoteEvent| {
+        // La ligadura de expresión se compara por el inicio de la nota final.
+        let key = |notes: &[NoteEvent], n: &NoteEvent| {
+            let slur_end = n
+                .slur_to
+                .and_then(|to| notes.iter().find(|m| m.id == to))
+                .map(|m| m.start.0);
             (
                 n.start.0,
                 n.duration.0,
                 n.pitch.to_string(),
-                format!("{:?}{:?}{:?}", n.articulations, n.dynamic, n.lyric),
+                format!(
+                    "{:?}{:?}{:?}{slur_end:?}",
+                    n.articulations, n.dynamic, n.lyric
+                ),
             )
         };
-        let mut want: Vec<_> = a.notes.iter().map(key).collect();
-        let mut have: Vec<_> = b.notes.iter().map(key).collect();
+        let mut want: Vec<_> = a.notes.iter().map(|n| key(&a.notes, n)).collect();
+        let mut have: Vec<_> = b.notes.iter().map(|n| key(&b.notes, n)).collect();
         want.sort();
         have.sort();
         assert_eq!(have, want, "{}", orig.name);

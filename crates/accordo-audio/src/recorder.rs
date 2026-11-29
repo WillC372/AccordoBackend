@@ -142,11 +142,18 @@ fn push_block(shared: &Shared, block: &[f32], channels: usize, max_frames: u64) 
         return;
     }
     let peak = block.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-    let _ = shared
-        .peak
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
-            (peak > f32::from_bits(old)).then_some(peak.to_bits())
-        });
+    let mut old = shared.peak.load(Ordering::Acquire);
+    while peak > f32::from_bits(old) {
+        match shared.peak.compare_exchange_weak(
+            old,
+            peak.to_bits(),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => break,
+            Err(current) => old = current,
+        }
+    }
     if let Ok(mut s) = shared.samples.lock() {
         s.extend_from_slice(block);
     }

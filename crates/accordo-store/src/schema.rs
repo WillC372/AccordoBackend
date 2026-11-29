@@ -8,7 +8,7 @@ use rusqlite::Connection;
 use crate::StoreError;
 
 /// Versión de esquema que produce este código.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 const MIGRATIONS: &[&str] = &[
     // v1
@@ -128,6 +128,10 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE note_event ADD COLUMN articulations TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE note_event ADD COLUMN dynamic TEXT;
     ALTER TABLE note_event ADD COLUMN lyric TEXT;
+    "#,
+    // v3: ligaduras de expresión.
+    r#"
+    ALTER TABLE note_event ADD COLUMN slur_to TEXT;
     "#,
 ];
 
