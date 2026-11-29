@@ -17,6 +17,11 @@ use midly::num::{u4, u7, u15, u24, u28};
 use midly::{Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind};
 use thiserror::Error;
 
+/// Alias histórico.
+pub type ImportedMidi = ImportedScore;
+
+pub mod musicxml;
+
 #[derive(Debug, Error)]
 pub enum InteropError {
     #[error("invalid MIDI file: {0}")]
@@ -183,9 +188,9 @@ pub fn export_midi(project: &Project) -> Result<Vec<u8>, InteropError> {
     Ok(bytes)
 }
 
-/// Resultado de importar un MIDI: mapas de tiempo y pistas nuevas.
+/// Resultado de importar MIDI o MusicXML: mapas de tiempo y pistas nuevas.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ImportedMidi {
+pub struct ImportedScore {
     pub tempo: Vec<TempoChange>,
     pub meter: Vec<MeterChange>,
     pub keys: Vec<KeyChange>,
@@ -211,7 +216,7 @@ fn instrument_for(program: u8, channel: u8) -> &'static instruments::InstrumentD
 }
 
 /// Importa un archivo MIDI (tipo 0 o 1, división métrica).
-pub fn import_midi(bytes: &[u8]) -> Result<ImportedMidi, InteropError> {
+pub fn import_midi(bytes: &[u8]) -> Result<ImportedScore, InteropError> {
     let smf = Smf::parse(bytes).map_err(|e| InteropError::Midi(e.to_string()))?;
     let tpq = match smf.header.timing {
         Timing::Metrical(t) if t.as_int() > 0 => t.as_int() as u64,
@@ -408,7 +413,7 @@ pub fn import_midi(bytes: &[u8]) -> Result<ImportedMidi, InteropError> {
         track.color = (tracks.len() % 8) as u8;
         tracks.push(track);
     }
-    Ok(ImportedMidi {
+    Ok(ImportedScore {
         tempo: tempo_changes,
         meter,
         keys: key_changes,

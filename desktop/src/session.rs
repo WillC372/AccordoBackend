@@ -978,14 +978,33 @@ impl Session {
     /// Importa un MIDI como pistas nuevas (una sola acción deshacible).
     /// Reemplaza tempo, compases y tonalidad por los del archivo.
     pub fn import_midi(&mut self, path: &Path) -> ApiResult<ProjectView> {
+        self.import_score(path)
+    }
+
+    /// Importa MIDI (.mid/.midi) o MusicXML (.musicxml/.xml/.mxl) según la extensión.
+    pub fn import_score(&mut self, path: &Path) -> ApiResult<ProjectView> {
         let bytes = fs::read(path).map_err(StoreError::from)?;
-        if bytes.len() > 16 * 1024 * 1024 {
-            return Err(ApiError::new(
-                "interop.too_large",
-                "MIDI file larger than 16 MB",
-            ));
+        if bytes.len() > 32 * 1024 * 1024 {
+            return Err(ApiError::new("interop.too_large", "file larger than 32 MB"));
         }
-        let imported = accordo_interop::import_midi(&bytes)?;
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let (imported, label) = match ext.as_str() {
+            "mid" | "midi" => (accordo_interop::import_midi(&bytes)?, "cmd.import_midi"),
+            "musicxml" | "xml" | "mxl" => (
+                accordo_interop::musicxml::import_musicxml(&bytes)?,
+                "cmd.import_musicxml",
+            ),
+            _ => {
+                return Err(ApiError::new(
+                    "interop.unsupported",
+                    format!("unsupported extension {ext}"),
+                ));
+            }
+        };
         let source = path.file_name().map(|n| n.to_string_lossy().into_owned());
         let o = self.current_mut()?;
         let p = &o.project;
@@ -1036,12 +1055,22 @@ impl Session {
         o.history.execute(
             &mut o.project,
             Command::Batch {
-                label: "cmd.import_midi".into(),
+                label: label.into(),
                 commands,
             },
         )?;
         self.sync_audio();
         self.view()
+    }
+
+    /// Exporta las pistas de instrumento a MusicXML 4.0.
+    pub fn export_musicxml(&self, path: &Path) -> ApiResult<()> {
+        let xml = accordo_notation::musicxml::export_project(&self.current()?.project)
+            .ok_or_else(|| ApiError::new("export.empty", "no instrument tracks"))?;
+        let tmp = path.with_extension("musicxml.partial");
+        fs::write(&tmp, xml).map_err(StoreError::from)?;
+        fs::rename(&tmp, path).map_err(StoreError::from)?;
+        Ok(())
     }
 
     /// Exporta las pistas de instrumento a MIDI estándar.
@@ -1512,6 +1541,24 @@ mod tests {
         assert_eq!(v.undo_label.as_deref(), Some("cmd.import_midi"));
         let v = s.undo().unwrap();
         assert!(v.tracks.is_empty() && v.rights.is_empty());
+        // MusicXML: exportar y volver a importar en un proyecto nuevo.
+        s.redo().unwrap();
+        let xml = dir.path().join("x.musicxml");
+        s.export_musicxml(&xml).unwrap();
+        s.create_project(dir.path(), "Desde MusicXML").unwrap();
+        let v = s.import_score(&xml).unwrap();
+        assert_eq!(v.tracks.len(), 1);
+        assert_eq!(
+            v.tracks[0].instrument_id.as_deref(),
+            Some("andean.charango")
+        );
+        assert_eq!(v.undo_label.as_deref(), Some("cmd.import_musicxml"));
+        let txt = dir.path().join("x.txt");
+        fs::write(&txt, b"hola").unwrap();
+        assert_eq!(
+            s.import_score(&txt).unwrap_err().code,
+            "interop.unsupported"
+        );
         let bad = dir.path().join("malo.mid");
         fs::write(&bad, b"no").unwrap();
         assert_eq!(

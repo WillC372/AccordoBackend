@@ -178,25 +178,112 @@ fn assign_layers<'a>(mut notes: Vec<&'a NoteEvent>) -> Vec<Vec<Group<'a>>> {
     layers
 }
 
-struct StaffCtx<'a> {
-    n: usize,
-    layers: Vec<Vec<Group<'a>>>,
+// ---------------------------------------------------------------------------
+// Disposición intermedia: la comparten la salida MEI y la MusicXML.
+// ---------------------------------------------------------------------------
+
+/// Papel de una nota en una cadena de ligaduras de prolongación.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TieRole {
+    Start,
+    Middle,
+    End,
 }
 
-/// Graba la parte de una pista. `None` si la pista no tiene parte musical.
-pub fn render_track(project: &Project, track: &Track) -> Option<ScoreRender> {
+/// Cómo se muestra la alteración de una nota.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Accidental {
+    /// Se dibuja (valor en semitonos; 0 = becuadro).
+    Shown(i8),
+    /// No se dibuja (la da la armadura o una alteración previa); valor que suena.
+    Implied(i8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BeamRole {
+    Begin,
+    Continue,
+    End,
+}
+
+/// Nota escrita dentro de un evento (una sola o parte de un acorde).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LaidNote {
+    pub id: uuid::Uuid,
+    /// Desplazamiento en tics desde el inicio de la nota del modelo.
+    pub offset: u64,
+    pub written: SpelledPitch,
+    pub accidental: Accidental,
+    pub tie: Option<TieRole>,
+    pub out_of_range: bool,
+}
+
+/// Figura o silencio de una capa.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LaidEvent {
+    /// Posición en tics desde el inicio del compás.
+    pub pos: u64,
+    pub ticks: u64,
+    /// Valor MEI de la figura ("1", "2", "4", "8"…).
+    pub dur: &'static str,
+    pub dots: u8,
+    pub beam: Option<BeamRole>,
+    /// Vacío = silencio.
+    pub notes: Vec<LaidNote>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LaidLayer {
+    /// Número de capa/voz (desde 1).
+    pub n: usize,
+    /// `true` si la capa está vacía en todo el compás (silencio de compás).
+    pub whole_rest: bool,
+    pub events: Vec<LaidEvent>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LaidMeasure {
+    pub start: u64,
+    pub end: u64,
+    pub signature: TimeSignature,
+    pub signature_changed: bool,
+    /// Armadura escrita (ya transportada) vigente en el compás.
+    pub written_key: KeySignature,
+    pub key_changed: bool,
+    /// Capas por pentagrama.
+    pub staves: Vec<Vec<LaidLayer>>,
+}
+
+/// Partitura de una parte lista para serializar.
+pub struct Layout<'a> {
+    pub part: &'a accordo_domain::Part,
+    pub def: Option<&'static instruments::InstrumentDef>,
+    pub measures: Vec<LaidMeasure>,
+    pub bounds: Vec<u64>,
+}
+
+impl Layout<'_> {
+    pub fn is_percussion_staff(&self, s: usize) -> bool {
+        self.part
+            .staves
+            .get(s)
+            .is_some_and(|st| st.clef.sign == ClefSign::Percussion)
+    }
+}
+
+/// Calcula la disposición de la parte de una pista. `None` si no tiene parte.
+pub fn layout_track<'a>(project: &Project, track: &'a Track) -> Option<Layout<'a>> {
     let part = track.part.as_ref()?;
     let def = instruments::instrument(&part.instrument_id);
     let staff_count = part.staves.len().max(1);
 
-    // Compases a mostrar.
+    // Compases con notas + uno vacío para seguir escribiendo (mínimo MIN_MEASURES).
     let end = part
         .notes
         .iter()
         .map(|n| n.start.0 + n.duration.0)
         .max()
         .unwrap_or(0);
-    // Compases con notas + uno vacío para seguir escribiendo (mínimo MIN_MEASURES).
     let mut with_notes = 0u32;
     while project.meter.bar_start(with_notes).0 < end {
         with_notes += 1;
@@ -206,15 +293,14 @@ pub fn render_track(project: &Project, track: &Track) -> Option<ScoreRender> {
         .map(|b| project.meter.bar_start(b).0)
         .collect();
 
-    let staves: Vec<StaffCtx> = (0..staff_count)
-        .map(|s| StaffCtx {
-            n: s + 1,
-            layers: assign_layers(
+    let staves: Vec<Vec<Vec<Group>>> = (0..staff_count)
+        .map(|s| {
+            assign_layers(
                 part.notes
                     .iter()
                     .filter(|n| (n.staff as usize).min(staff_count - 1) == s)
                     .collect(),
-            ),
+            )
         })
         .collect();
 
@@ -223,27 +309,200 @@ pub fn render_track(project: &Project, track: &Track) -> Option<ScoreRender> {
     let written_iv = |key: KeySignature| part.transposition.inverse().respell_for_key(key);
     let written_key =
         |key: KeySignature| -> KeySignature { key.transpose(written_iv(key)).unwrap_or(key) };
-    let is_percussion = |s: usize| {
-        part.staves
-            .get(s)
-            .is_some_and(|st| st.clef.sign == ClefSign::Percussion)
-    };
 
+    let mut measures = Vec::with_capacity(bounds.len() - 1);
+    let mut prev: Option<(TimeSignature, KeySignature)> = None;
+    for m in 0..bounds.len() - 1 {
+        let (ms, me) = (bounds[m], bounds[m + 1]);
+        let sig = project.meter.signature_at_bar(m as u32);
+        let key = concert_key(ms);
+        let compound = sig.numerator % 3 == 0 && sig.numerator > 3 && sig.denominator >= 8;
+        // Pulso: la unidad del denominador, o tres de ellas en compases compuestos.
+        let beat = sig.beat_ticks() * if compound { 3 } else { 1 };
+        let wkey = written_key(key);
+        let iv = written_iv(key);
+
+        let mut laid_staves = Vec::with_capacity(staff_count);
+        for layers in &staves {
+            let mut laid_layers = Vec::new();
+            for (li, layer) in layers.iter().enumerate() {
+                let in_measure: Vec<&Group> = layer
+                    .iter()
+                    .filter(|g| g.start < me && g.start + g.dur > ms)
+                    .collect();
+                if in_measure.is_empty() && li > 0 {
+                    continue;
+                }
+                if in_measure.is_empty() {
+                    laid_layers.push(LaidLayer {
+                        n: li + 1,
+                        whole_rest: true,
+                        events: Vec::new(),
+                    });
+                    continue;
+                }
+                let mut accidentals: HashMap<(Step, i8), i8> = HashMap::new();
+                let mut cursor = ms;
+                let mut events: Vec<LaidEvent> = Vec::new();
+                for g in in_measure {
+                    let s = g.start.max(ms);
+                    let e = (g.start + g.dur).min(me);
+                    if s > cursor {
+                        push_rests(&mut events, cursor - ms, s - cursor, beat, compound);
+                    }
+                    let pieces = decompose(s - ms, e - s, beat, false, compound);
+                    let mut offset = s - g.start;
+                    for (i, (dur, dots, ticks)) in pieces.iter().enumerate() {
+                        let starts_before = i > 0 || g.start < ms;
+                        let continues = i + 1 < pieces.len() || g.start + g.dur > me;
+                        let tie = match (starts_before, continues) {
+                            (false, true) => Some(TieRole::Start),
+                            (true, true) => Some(TieRole::Middle),
+                            (true, false) => Some(TieRole::End),
+                            (false, false) => None,
+                        };
+                        let mut notes = Vec::with_capacity(g.notes.len());
+                        for note in &g.notes {
+                            let written = note.pitch.transpose(iv).unwrap_or_else(|_| {
+                                let midi = (note.pitch.midi() as i32
+                                    - part.transposition.semitones as i32)
+                                    .clamp(0, 127);
+                                SpelledPitch::spell_midi(midi as u8, wkey)
+                            });
+                            let slot = (written.step, written.octave);
+                            let current = accidentals
+                                .get(&slot)
+                                .copied()
+                                .unwrap_or_else(|| wkey.alter_for(written.step));
+                            let accidental = if matches!(tie, Some(TieRole::Middle | TieRole::End))
+                                || current == written.alter
+                            {
+                                Accidental::Implied(written.alter)
+                            } else {
+                                Accidental::Shown(written.alter)
+                            };
+                            accidentals.insert(slot, written.alter);
+                            notes.push(LaidNote {
+                                id: note.id,
+                                offset,
+                                written,
+                                accidental,
+                                tie,
+                                out_of_range: def.is_some_and(|d| !d.in_range(note.pitch.midi())),
+                            });
+                        }
+                        events.push(LaidEvent {
+                            pos: offset + g.start - ms,
+                            ticks: *ticks,
+                            dur,
+                            dots: *dots,
+                            beam: None,
+                            notes,
+                        });
+                        offset += ticks;
+                    }
+                    cursor = e;
+                }
+                if cursor < me {
+                    push_rests(&mut events, cursor - ms, me - cursor, beat, compound);
+                }
+                assign_beams(&mut events, beat);
+                laid_layers.push(LaidLayer {
+                    n: li + 1,
+                    whole_rest: false,
+                    events,
+                });
+            }
+            laid_staves.push(laid_layers);
+        }
+        let (signature_changed, key_changed) = match prev {
+            None => (true, true),
+            Some((ps, pk)) => (ps != sig, pk != key),
+        };
+        prev = Some((sig, key));
+        measures.push(LaidMeasure {
+            start: ms,
+            end: me,
+            signature: sig,
+            signature_changed,
+            written_key: wkey,
+            key_changed,
+            staves: laid_staves,
+        });
+    }
+    Some(Layout {
+        part,
+        def,
+        measures,
+        bounds,
+    })
+}
+
+fn push_rests(events: &mut Vec<LaidEvent>, pos: u64, len: u64, beat: u64, compound: bool) {
+    let mut p = pos;
+    for (dur, dots, ticks) in decompose(pos, len, beat, true, compound) {
+        events.push(LaidEvent {
+            pos: p,
+            ticks,
+            dur,
+            dots,
+            beam: None,
+            notes: Vec::new(),
+        });
+        p += ticks;
+    }
+}
+
+/// Agrupa con barra las corcheas (o menores) contiguas dentro del mismo pulso.
+fn assign_beams(events: &mut [LaidEvent], beat: u64) {
+    let beamable =
+        |e: &LaidEvent| !e.notes.is_empty() && e.ticks < 960 && !matches!(e.dur, "1" | "2" | "4");
+    let fits = |e: &LaidEvent| beamable(e) && (e.pos + e.ticks - 1) / beat == e.pos / beat;
+    let mut i = 0;
+    while i < events.len() {
+        let mut j = i;
+        if fits(&events[i]) {
+            while j + 1 < events.len()
+                && fits(&events[j + 1])
+                && events[j + 1].pos / beat == events[i].pos / beat
+                && events[j + 1].pos == events[j].pos + events[j].ticks
+            {
+                j += 1;
+            }
+        }
+        if j > i {
+            events[i].beam = Some(BeamRole::Begin);
+            for e in &mut events[i + 1..j] {
+                e.beam = Some(BeamRole::Continue);
+            }
+            events[j].beam = Some(BeamRole::End);
+        }
+        i = j + 1;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Salida MEI
+// ---------------------------------------------------------------------------
+
+/// Graba la parte de una pista en MEI. `None` si la pista no tiene parte musical.
+pub fn render_track(project: &Project, track: &Track) -> Option<ScoreRender> {
+    let layout = layout_track(project, track)?;
+    let part = layout.part;
+    let staff_count = part.staves.len().max(1);
     let mut mei = String::with_capacity(4096 + part.notes.len() * 160);
     let title = xml_escape(&project.title);
-    let label = xml_escape(def.map_or(track.name.as_str(), |d| d.name_es));
+    let label = xml_escape(layout.def.map_or(track.name.as_str(), |d| d.name_es));
     let _ = write!(
         mei,
         r#"<?xml version="1.0" encoding="UTF-8"?><mei xmlns="http://www.music-encoding.org/ns/mei" meiversion="5.0"><meiHead><fileDesc><titleStmt><title>{title}</title></titleStmt><pubStmt/></fileDesc></meiHead><music><body><mdiv><score>"#
     );
-
-    let first_sig = project.meter.signature_at_bar(0);
-    let first_key = concert_key(0);
+    let first = &layout.measures[0];
     let _ = write!(
         mei,
         r#"<scoreDef meter.count="{}" meter.unit="{}"><staffGrp{}>"#,
-        first_sig.numerator,
-        first_sig.denominator,
+        first.signature.numerator,
+        first.signature.denominator,
         if staff_count > 1 {
             format!(r#" symbol="brace" bar.thru="true" label="{label}""#)
         } else {
@@ -263,10 +522,10 @@ pub fn render_track(project: &Project, track: &Track) -> Option<ScoreRender> {
             1 => r#" clef.dis="8" clef.dis.place="above""#,
             _ => "",
         };
-        let keysig = if is_percussion(s) {
+        let keysig = if layout.is_percussion_staff(s) {
             "0".into()
         } else {
-            keysig_attr(written_key(first_key))
+            keysig_attr(first.written_key)
         };
         let lbl = if staff_count == 1 {
             format!(r#" label="{label}""#)
@@ -282,31 +541,26 @@ pub fn render_track(project: &Project, track: &Track) -> Option<ScoreRender> {
     }
     mei.push_str("</staffGrp></scoreDef><section>");
 
-    let mut prev_sig: TimeSignature = first_sig;
-    let mut prev_key = first_key;
-    for m in 0..bounds.len() - 1 {
-        let (ms, me) = (bounds[m], bounds[m + 1]);
-        let sig = project.meter.signature_at_bar(m as u32);
-        let key = concert_key(ms);
-        if m > 0 && (sig != prev_sig || key != prev_key) {
+    for (m, measure) in layout.measures.iter().enumerate() {
+        if m > 0 && (measure.signature_changed || measure.key_changed) {
             mei.push_str("<scoreDef");
-            if sig != prev_sig {
+            if measure.signature_changed {
                 let _ = write!(
                     mei,
                     r#" meter.count="{}" meter.unit="{}""#,
-                    sig.numerator, sig.denominator
+                    measure.signature.numerator, measure.signature.denominator
                 );
             }
             mei.push('>');
-            if key != prev_key {
+            if measure.key_changed {
                 mei.push_str("<staffGrp>");
                 for s in 0..staff_count {
-                    if !is_percussion(s) {
+                    if !layout.is_percussion_staff(s) {
                         let _ = write!(
                             mei,
                             r#"<staffDef n="{}" keysig="{}"/>"#,
                             s + 1,
-                            keysig_attr(written_key(key))
+                            keysig_attr(measure.written_key)
                         );
                     }
                 }
@@ -314,126 +568,23 @@ pub fn render_track(project: &Project, track: &Track) -> Option<ScoreRender> {
             }
             mei.push_str("</scoreDef>");
         }
-        prev_sig = sig;
-        prev_key = key;
-        let compound = sig.numerator % 3 == 0 && sig.numerator > 3 && sig.denominator >= 8;
-        // Pulso: la unidad del denominador, o tres de ellas en compases compuestos.
-        let beat = sig.beat_ticks() * if compound { 3 } else { 1 };
-        let wkey = written_key(key);
-        let iv = written_iv(key);
-
         let _ = write!(mei, r#"<measure n="{}" xml:id="m{}">"#, m + 1, m + 1);
-        for staff in &staves {
-            let _ = write!(mei, r#"<staff n="{}">"#, staff.n);
-            for (li, layer) in staff.layers.iter().enumerate() {
-                let in_measure: Vec<&Group> = layer
-                    .iter()
-                    .filter(|g| g.start < me && g.start + g.dur > ms)
-                    .collect();
-                if in_measure.is_empty() && li > 0 {
-                    continue;
-                }
-                let _ = write!(mei, r#"<layer n="{}">"#, li + 1);
-                if in_measure.is_empty() {
+        for (s, layers) in measure.staves.iter().enumerate() {
+            let _ = write!(mei, r#"<staff n="{}">"#, s + 1);
+            for layer in layers {
+                let _ = write!(mei, r#"<layer n="{}">"#, layer.n);
+                if layer.whole_rest {
                     mei.push_str("<mRest/>");
-                    mei.push_str("</layer>");
-                    continue;
                 }
-                let mut accidentals: HashMap<(Step, i8), i8> = HashMap::new();
-                let mut cursor = ms;
-                let mut events: Vec<Event> = Vec::new();
-                for g in in_measure {
-                    let s = g.start.max(ms);
-                    let e = (g.start + g.dur).min(me);
-                    if s > cursor {
-                        push_rests(&mut events, cursor - ms, s - cursor, beat, compound);
+                for e in &layer.events {
+                    if e.beam == Some(BeamRole::Begin) {
+                        mei.push_str("<beam>");
                     }
-                    let pieces = decompose(s - ms, e - s, beat, false, compound);
-                    let mut offset = s - g.start;
-                    for (i, (dur, dots, ticks)) in pieces.iter().enumerate() {
-                        let starts_before = i > 0 || g.start < ms;
-                        let continues = i + 1 < pieces.len() || g.start + g.dur > me;
-                        let tie = match (starts_before, continues) {
-                            (false, true) => Some("i"),
-                            (true, true) => Some("m"),
-                            (true, false) => Some("t"),
-                            (false, false) => None,
-                        };
-                        let chord = g.notes.len() > 1;
-                        let dots_attr = if *dots > 0 {
-                            format!(r#" dots="{dots}""#)
-                        } else {
-                            String::new()
-                        };
-                        let mut xml = String::new();
-                        if chord {
-                            let _ = write!(xml, r#"<chord dur="{dur}"{dots_attr}>"#);
-                        }
-                        for note in &g.notes {
-                            let written = note.pitch.transpose(iv).unwrap_or_else(|_| {
-                                let midi = (note.pitch.midi() as i32
-                                    - part.transposition.semitones as i32)
-                                    .clamp(0, 127);
-                                SpelledPitch::spell_midi(midi as u8, wkey)
-                            });
-                            let slot = (written.step, written.octave);
-                            let current = accidentals
-                                .get(&slot)
-                                .copied()
-                                .unwrap_or_else(|| wkey.alter_for(written.step));
-                            let mut accid = String::new();
-                            if matches!(tie, Some("m") | Some("t")) || current == written.alter {
-                                if written.alter != 0 {
-                                    let _ = write!(
-                                        accid,
-                                        r#" accid.ges="{}""#,
-                                        accid_gestural(written.alter)
-                                    );
-                                }
-                            } else {
-                                let _ =
-                                    write!(accid, r#" accid="{}""#, accid_written(written.alter));
-                            }
-                            accidentals.insert(slot, written.alter);
-                            let out_of_range = def.is_some_and(|d| !d.in_range(note.pitch.midi()));
-                            let _ = write!(
-                                xml,
-                                r#"<note xml:id="n{}_{}" pname="{}" oct="{}"{}{}{}{}/>"#,
-                                note.id.simple(),
-                                offset,
-                                pname(written.step),
-                                written.octave,
-                                if chord {
-                                    String::new()
-                                } else {
-                                    format!(r#" dur="{dur}"{dots_attr}"#)
-                                },
-                                accid,
-                                tie.map(|t| format!(r#" tie="{t}""#)).unwrap_or_default(),
-                                if out_of_range {
-                                    format!(r#" color="{OUT_OF_RANGE_COLOR}""#)
-                                } else {
-                                    String::new()
-                                },
-                            );
-                        }
-                        if chord {
-                            xml.push_str("</chord>");
-                        }
-                        events.push(Event {
-                            pos: offset + g.start - ms,
-                            ticks: *ticks,
-                            beamable: *ticks < 960 && !matches!(*dur, "1" | "2" | "4"),
-                            xml,
-                        });
-                        offset += ticks;
+                    write_mei_event(&mut mei, e);
+                    if e.beam == Some(BeamRole::End) {
+                        mei.push_str("</beam>");
                     }
-                    cursor = e;
                 }
-                if cursor < me {
-                    push_rests(&mut events, cursor - ms, me - cursor, beat, compound);
-                }
-                write_beamed(&mut mei, &events, beat);
                 mei.push_str("</layer>");
             }
             mei.push_str("</staff>");
@@ -443,66 +594,63 @@ pub fn render_track(project: &Project, track: &Track) -> Option<ScoreRender> {
     mei.push_str("</section></score></mdiv></body></music></mei>");
     Some(ScoreRender {
         mei,
-        measure_bounds: bounds,
+        measure_bounds: layout.bounds,
     })
 }
 
-/// Evento ya serializado de una capa, con su posición en el compás.
-struct Event {
-    pos: u64,
-    ticks: u64,
-    beamable: bool,
-    xml: String,
-}
-
-fn push_rests(events: &mut Vec<Event>, pos: u64, len: u64, beat: u64, compound: bool) {
-    let mut p = pos;
-    for (dur, dots, ticks) in decompose(pos, len, beat, true, compound) {
-        let dots_attr = if dots > 0 {
-            format!(r#" dots="{dots}""#)
-        } else {
-            String::new()
+fn write_mei_event(mei: &mut String, e: &LaidEvent) {
+    let dots_attr = if e.dots > 0 {
+        format!(r#" dots="{}""#, e.dots)
+    } else {
+        String::new()
+    };
+    if e.notes.is_empty() {
+        let _ = write!(mei, r#"<rest dur="{}"{dots_attr}/>"#, e.dur);
+        return;
+    }
+    let chord = e.notes.len() > 1;
+    if chord {
+        let _ = write!(mei, r#"<chord dur="{}"{dots_attr}>"#, e.dur);
+    }
+    for n in &e.notes {
+        let accid = match n.accidental {
+            Accidental::Shown(a) => format!(r#" accid="{}""#, accid_written(a)),
+            Accidental::Implied(0) => String::new(),
+            Accidental::Implied(a) => format!(r#" accid.ges="{}""#, accid_gestural(a)),
         };
-        events.push(Event {
-            pos: p,
-            ticks,
-            beamable: false,
-            xml: format!(r#"<rest dur="{dur}"{dots_attr}/>"#),
-        });
-        p += ticks;
+        let tie = match n.tie {
+            Some(TieRole::Start) => r#" tie="i""#,
+            Some(TieRole::Middle) => r#" tie="m""#,
+            Some(TieRole::End) => r#" tie="t""#,
+            None => "",
+        };
+        let _ = write!(
+            mei,
+            r#"<note xml:id="n{}_{}" pname="{}" oct="{}"{}{}{}{}/>"#,
+            n.id.simple(),
+            n.offset,
+            pname(n.written.step),
+            n.written.octave,
+            if chord {
+                String::new()
+            } else {
+                format!(r#" dur="{}"{dots_attr}"#, e.dur)
+            },
+            accid,
+            tie,
+            if n.out_of_range {
+                format!(r#" color="{OUT_OF_RANGE_COLOR}""#)
+            } else {
+                String::new()
+            },
+        );
+    }
+    if chord {
+        mei.push_str("</chord>");
     }
 }
 
-/// Escribe los eventos agrupando con barra las corcheas (o menores) contiguas
-/// que caen dentro del mismo pulso.
-fn write_beamed(mei: &mut String, events: &[Event], beat: u64) {
-    let mut i = 0;
-    while i < events.len() {
-        let e = &events[i];
-        let beat_of = |ev: &Event| ev.pos / beat;
-        let fits = |ev: &Event| ev.beamable && (ev.pos + ev.ticks - 1) / beat == beat_of(ev);
-        let mut j = i;
-        if fits(e) {
-            while j + 1 < events.len()
-                && fits(&events[j + 1])
-                && beat_of(&events[j + 1]) == beat_of(e)
-                && events[j + 1].pos == events[j].pos + events[j].ticks
-            {
-                j += 1;
-            }
-        }
-        if j > i {
-            mei.push_str("<beam>");
-            for ev in &events[i..=j] {
-                mei.push_str(&ev.xml);
-            }
-            mei.push_str("</beam>");
-        } else {
-            mei.push_str(&e.xml);
-        }
-        i = j + 1;
-    }
-}
+pub mod musicxml;
 
 /// Extrae el identificador de nota del modelo desde un `xml:id` de MEI.
 pub fn note_id_from_xml_id(xml_id: &str) -> Option<uuid::Uuid> {

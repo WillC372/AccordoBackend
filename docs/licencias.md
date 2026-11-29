@@ -19,6 +19,8 @@ Criterio del proyecto: solo se incorporan dependencias, modelos y sonidos cuya l
 | arc-swap | Intercambio atómico del grafo de mezcla | MIT / Apache-2.0 |
 | midly | Lectura y escritura MIDI | Unlicense |
 | rustfft | Transformada de Fourier para el análisis | MIT / Apache-2.0 |
+| roxmltree | Lectura de MusicXML | MIT / Apache-2.0 |
+| zip | Lectura de MusicXML comprimido (.mxl) | MIT |
 | hound | Escritura WAV (y pruebas) | Apache-2.0 |
 | proptest, tempfile | Solo pruebas | MIT / Apache-2.0 |
 | Verovio 6.4.1 (en AccordoFrontend) | Grabado de partituras (WebAssembly) | LGPL-3.0: se distribuye como archivo separado y reemplazable (`verovio-module-*.js`), sin modificar; se incluirá su aviso de licencia en «Acerca de» y en el instalador |

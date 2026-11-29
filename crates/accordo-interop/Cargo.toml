@@ -9,12 +9,15 @@ license.workspace = true
 [dependencies]
 accordo-domain.workspace = true
 midly = "0.5"
+roxmltree = "0.20"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 hound.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+accordo-notation.workspace = true
 
 [lints]
 workspace = true

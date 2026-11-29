@@ -174,6 +174,16 @@ async fn import_midi(state: State<'_, Shared>, path: String) -> ApiResult<Projec
 }
 
 #[tauri::command]
+async fn import_score(state: State<'_, Shared>, path: String) -> ApiResult<ProjectView> {
+    lock(&state)?.import_score(&PathBuf::from(path))
+}
+
+#[tauri::command]
+async fn export_musicxml(state: State<'_, Shared>, path: String) -> ApiResult<()> {
+    lock(&state)?.export_musicxml(&PathBuf::from(path))
+}
+
+#[tauri::command]
 async fn export_midi(state: State<'_, Shared>, path: String) -> ApiResult<()> {
     lock(&state)?.export_midi(&PathBuf::from(path))
 }
@@ -266,6 +276,8 @@ pub fn run() {
             score_view,
             import_midi,
             export_midi,
+            import_score,
+            export_musicxml,
             export_wav,
             transpose_project,
             change_instrument,
