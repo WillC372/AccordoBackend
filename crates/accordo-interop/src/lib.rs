@@ -44,7 +44,8 @@ const PERCUSSION_CHANNEL: u8 = 9;
 
 fn is_percussion(instrument_id: &str) -> bool {
     instruments::instrument(instrument_id).is_some_and(|d| d.family == Family::Percussion)
-        || instrument_id == "andean.bombo"
+        || (instruments::instrument(instrument_id)
+            .is_some_and(|d| d.staves == [accordo_domain::Clef::PERCUSSION]))
 }
 
 fn to_track<'a>(events: &mut [(u64, u8, TrackEventKind<'a>)]) -> Vec<TrackEvent<'a>> {

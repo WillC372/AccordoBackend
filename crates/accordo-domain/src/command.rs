@@ -94,6 +94,15 @@ pub enum Command {
         id: Uuid,
     },
     /// Reemplaza un registro de derechos existente (mismo `id`).
+    /// Cambia el instrumento de una parte (claves, transposición escrita).
+    /// Las alturas que suenan no cambian; para cambiar de octava se combina
+    /// con `TransposePart` en un `Batch`.
+    SetPartInstrument {
+        track: Uuid,
+        instrument_id: String,
+        transposition: Interval,
+        staves: Vec<crate::model::Staff>,
+    },
     UpdateRights {
         record: RightsRecord,
     },
@@ -148,6 +157,7 @@ impl Command {
             Self::AddRights { .. } => "cmd.add_rights",
             Self::RemoveRights { .. } => "cmd.remove_rights",
             Self::UpdateRights { .. } => "cmd.update_rights",
+            Self::SetPartInstrument { .. } => "cmd.change_instrument",
             Self::Batch { label, .. } => label,
             Self::RestoreSnapshot { .. } => "cmd.restore_version",
             Self::AddAsset { .. } => "cmd.add_asset",
@@ -325,6 +335,25 @@ impl Command {
                     .ok_or(DomainError::IndexOutOfRange(0))?;
                 Self::AddRights {
                     record: p.rights.remove(i),
+                }
+            }
+            Self::SetPartInstrument {
+                track,
+                instrument_id,
+                transposition,
+                staves,
+            } => {
+                if staves.is_empty() {
+                    return Err(DomainError::IndexOutOfRange(0));
+                }
+                // Las notas conservan su índice de pentagrama (así deshacer es exacto);
+                // el grabado coloca en el último pentagrama las que no tengan el suyo.
+                let part = p.track_mut(track)?.part_mut()?;
+                Self::SetPartInstrument {
+                    track,
+                    instrument_id: std::mem::replace(&mut part.instrument_id, instrument_id),
+                    transposition: std::mem::replace(&mut part.transposition, transposition),
+                    staves: std::mem::replace(&mut part.staves, staves),
                 }
             }
             Self::UpdateRights { record } => {
@@ -951,6 +980,37 @@ mod tests {
             .apply(&mut p)
             .is_err()
         );
+        assert_eq!(p, before);
+    }
+
+    #[test]
+    fn change_instrument_roundtrip() {
+        let (mut p, track) = project_with_track();
+        let mut h = History::new();
+        // Una nota en el pentagrama 1 (como en un piano) debe sobrevivir a ida y vuelta.
+        let mut n = note(0, Step::C, 0, 3);
+        n.staff = 1;
+        h.execute(&mut p, Command::InsertNote { track, note: n })
+            .unwrap();
+        let before = p.clone();
+        let clar = crate::instruments::instrument("woodwinds.clarinet_bb")
+            .unwrap()
+            .new_part();
+        h.execute(
+            &mut p,
+            Command::SetPartInstrument {
+                track,
+                instrument_id: clar.instrument_id.clone(),
+                transposition: clar.transposition,
+                staves: clar.staves.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            p.tracks[0].part.as_ref().unwrap().instrument_id,
+            "woodwinds.clarinet_bb"
+        );
+        h.undo(&mut p).unwrap();
         assert_eq!(p, before);
     }
 

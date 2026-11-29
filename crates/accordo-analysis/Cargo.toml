@@ -1,0 +1,15 @@
+[package]
+name = "accordo-analysis"
+description = "Análisis musical de ACCORDO: tonalidad y tempo con nivel de confianza."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+accordo-domain.workspace = true
+rustfft = "6"
+serde.workspace = true
+
+[lints]
+workspace = true

@@ -19,6 +19,7 @@ accordo-store.workspace = true
 accordo-audio.workspace = true
 accordo-notation.workspace = true
 accordo-interop.workspace = true
+accordo-analysis.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true

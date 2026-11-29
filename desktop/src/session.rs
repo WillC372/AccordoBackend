@@ -126,6 +126,19 @@ pub struct ScoreView {
     pub notes: Vec<accordo_domain::NoteEvent>,
 }
 
+/// Resultado del análisis de una fuente (notas del proyecto o una pista de audio).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalysisSource {
+    /// `None` para el análisis de todas las partes escritas.
+    pub track_id: Option<Uuid>,
+    pub name: String,
+    pub keys: Vec<accordo_analysis::KeyCandidate>,
+    pub tempos: Vec<accordo_analysis::TempoCandidate>,
+    /// Segundos analizados (el audio se limita a los primeros 90 s).
+    pub seconds: f64,
+}
+
 /// Picos de un medio para dibujar su forma de onda (valores −127..127).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -751,6 +764,187 @@ impl Session {
         self.view()
     }
 
+    /// Transporta todas las partes y las tonalidades del proyecto (una sola acción).
+    /// El audio no se transporta (eso es un cambio de tono del audio).
+    pub fn transpose_project(
+        &mut self,
+        interval: accordo_domain::Interval,
+    ) -> ApiResult<ProjectView> {
+        let o = self.current_mut()?;
+        let p = &o.project;
+        let first = p.keys.changes()[0].key;
+        let iv = interval.respell_for_key(first);
+        let mut commands = Vec::new();
+        for c in p.keys.changes() {
+            let key = c
+                .key
+                .transpose(iv)
+                .or_else(|_| c.key.transpose(interval.respell_for_key(c.key)))?;
+            commands.push(Command::SetKey {
+                change: accordo_domain::KeyChange { key, ..*c },
+            });
+        }
+        for t in &p.tracks {
+            let Some(part) = &t.part else { continue };
+            let unpitched = part
+                .staves
+                .iter()
+                .all(|st| st.clef == accordo_domain::Clef::PERCUSSION);
+            if !unpitched && !part.notes.is_empty() {
+                commands.push(Command::TransposePart {
+                    track: t.id,
+                    interval: iv,
+                });
+            }
+        }
+        o.history.execute(
+            &mut o.project,
+            Command::Batch {
+                label: "cmd.transpose_project".into(),
+                commands,
+            },
+        )?;
+        self.sync_audio();
+        self.view()
+    }
+
+    /// Cambia el instrumento de una pista, opcionalmente moviendo octavas.
+    pub fn change_instrument(
+        &mut self,
+        track: Uuid,
+        instrument_id: &str,
+        octaves: i8,
+    ) -> ApiResult<ProjectView> {
+        let def = accordo_domain::instruments::instrument(instrument_id).ok_or_else(|| {
+            ApiError::new(
+                "session.unknown_instrument",
+                format!("unknown instrument {instrument_id}"),
+            )
+        })?;
+        if !(-3..=3).contains(&octaves) {
+            return Err(ApiError::new(
+                "session.invalid_octaves",
+                "octave shift out of range",
+            ));
+        }
+        let template = def.new_part();
+        let mut commands = vec![Command::SetPartInstrument {
+            track,
+            instrument_id: def.id.to_owned(),
+            transposition: template.transposition,
+            staves: template.staves,
+        }];
+        if octaves != 0 {
+            commands.push(Command::TransposePart {
+                track,
+                interval: accordo_domain::Interval::new(7 * octaves, 12 * octaves),
+            });
+        }
+        let o = self.current_mut()?;
+        let current_name = o.project.track(track)?.name.clone();
+        if accordo_domain::instruments::CATALOG
+            .iter()
+            .any(|d| d.name_es == current_name)
+        {
+            // El nombre automático sigue al instrumento, dentro de la misma acción.
+            commands.push(Command::RenameTrack {
+                id: track,
+                name: def.name_es.to_owned(),
+            });
+        }
+        o.history.execute(
+            &mut o.project,
+            Command::Batch {
+                label: "cmd.change_instrument".into(),
+                commands,
+            },
+        )?;
+        self.sync_audio();
+        self.view()
+    }
+
+    /// Analiza tonalidad (partes escritas y audio) y tempo (audio).
+    pub fn analyze(&mut self) -> ApiResult<Vec<AnalysisSource>> {
+        const MAX_SECONDS: usize = 90;
+        let o = self
+            .open
+            .as_ref()
+            .ok_or_else(|| ApiError::new("session.no_project", "no project is open"))?;
+        let mut out = Vec::new();
+        let pitched = o
+            .project
+            .tracks
+            .iter()
+            .filter_map(|t| t.part.as_ref())
+            .filter(|p| {
+                !p.staves
+                    .iter()
+                    .all(|st| st.clef == accordo_domain::Clef::PERCUSSION)
+            })
+            .flat_map(|p| &p.notes);
+        let profile = accordo_analysis::notes_profile(pitched);
+        if profile.iter().sum::<f64>() > 0.0 {
+            out.push(AnalysisSource {
+                track_id: None,
+                name: String::new(),
+                keys: accordo_analysis::estimate_key(&profile)
+                    .into_iter()
+                    .take(3)
+                    .collect(),
+                tempos: Vec::new(),
+                seconds: 0.0,
+            });
+        }
+        let root = o.pkg.root().to_path_buf();
+        let audio: Vec<(Uuid, String, accordo_domain::AssetRef)> = o
+            .project
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Audio)
+            .filter_map(|t| {
+                let clip = t.clips.first()?;
+                let asset = o.project.assets.iter().find(|a| a.id == clip.asset_id)?;
+                Some((t.id, t.name.clone(), asset.clone()))
+            })
+            .collect();
+        for (track_id, name, asset) in audio {
+            let cached = self
+                .buffers
+                .iter()
+                .find(|((sha, rate), _)| *sha == asset.sha256 && Some(*rate) == asset.sample_rate)
+                .map(|(_, b)| b.clone());
+            let buffer = match cached {
+                Some(b) => b,
+                None => match accordo_audio::decode_file(root.join(&asset.relative_path)) {
+                    Ok(b) => Arc::new(b),
+                    Err(_) => continue,
+                },
+            };
+            let n = buffer
+                .frames()
+                .min(MAX_SECONDS * buffer.sample_rate as usize);
+            let mono: Vec<f32> = buffer.left[..n]
+                .iter()
+                .zip(&buffer.right[..n])
+                .map(|(l, r)| (l + r) * 0.5)
+                .collect();
+            out.push(AnalysisSource {
+                track_id: Some(track_id),
+                name,
+                keys: accordo_analysis::estimate_key(&accordo_analysis::audio_profile(
+                    &mono,
+                    buffer.sample_rate,
+                ))
+                .into_iter()
+                .take(3)
+                .collect(),
+                tempos: accordo_analysis::estimate_tempo(&mono, buffer.sample_rate),
+                seconds: n as f64 / buffer.sample_rate as f64,
+            });
+        }
+        Ok(out)
+    }
+
     /// Partitura de una pista de instrumento.
     pub fn score_view(&self, track_id: Uuid) -> ApiResult<ScoreView> {
         let o = self.current()?;
@@ -1324,6 +1518,96 @@ mod tests {
             s.import_midi(&bad).unwrap_err().code,
             "interop.invalid_midi"
         );
+    }
+
+    #[test]
+    fn transpose_project_and_change_instrument() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Transponer").unwrap();
+        s.execute(Command::SetKey {
+            change: accordo_domain::KeyChange {
+                at: accordo_domain::Tick(0),
+                key: accordo_domain::KeySignature::new(7, accordo_domain::Mode::Major).unwrap(),
+                confidence: None,
+            },
+        })
+        .unwrap();
+        let v = s.add_instrument_track("andean.quena").unwrap();
+        let track = v.tracks[0].id;
+        let note = accordo_domain::NoteEvent::new(
+            accordo_domain::Tick(0),
+            accordo_domain::Tick(960),
+            accordo_domain::SpelledPitch::new(Step::C, 1, 5).unwrap(),
+        )
+        .unwrap();
+        s.execute(Command::InsertNote { track, note }).unwrap();
+        // Do♯ mayor + segunda mayor → Mi♭ mayor (no Re♯ mayor con 9 sostenidos).
+        let v = s
+            .transpose_project(accordo_domain::Interval::MAJOR_SECOND)
+            .unwrap();
+        assert_eq!(v.key_fifths, -3);
+        assert_eq!(v.undo_label.as_deref(), Some("cmd.transpose_project"));
+        let score = s.score_view(track).unwrap();
+        assert_eq!(score.notes[0].pitch.to_string(), "Eb5");
+        // Cambiar a violín una octava abajo.
+        let v = s.change_instrument(track, "strings.violin", -1).unwrap();
+        assert_eq!(v.tracks[0].instrument_id.as_deref(), Some("strings.violin"));
+        assert_eq!(v.tracks[0].name, "Violín");
+        assert_eq!(
+            s.score_view(track).unwrap().notes[0].pitch.to_string(),
+            "Eb4"
+        );
+        let v = s.undo().unwrap();
+        assert_eq!(v.tracks[0].instrument_id.as_deref(), Some("andean.quena"));
+        assert_eq!(
+            v.tracks[0].name, "Quena",
+            "deshacer también restaura el nombre"
+        );
+        assert!(s.change_instrument(track, "strings.violin", 9).is_err());
+    }
+
+    #[test]
+    fn analysis_reports_key_with_alternatives() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Análisis").unwrap();
+        assert!(
+            s.analyze().unwrap().is_empty(),
+            "sin material no hay resultados"
+        );
+        let v = s.add_instrument_track("andean.quena").unwrap();
+        let track = v.tracks[0].id;
+        for (i, (step, alter, dur)) in [
+            (Step::E, 0, 1920),
+            (Step::G, 0, 960),
+            (Step::B, 0, 960),
+            (Step::D, 1, 480),
+            (Step::E, 0, 1920),
+            (Step::A, 0, 480),
+            (Step::F, 1, 480),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let note = accordo_domain::NoteEvent::new(
+                accordo_domain::Tick(i as u64 * 1920),
+                accordo_domain::Tick(dur),
+                accordo_domain::SpelledPitch::new(step, alter, 5).unwrap(),
+            )
+            .unwrap();
+            s.execute(Command::InsertNote { track, note }).unwrap();
+        }
+        let wav = dir.path().join("a.wav");
+        write_sine(&wav, 48_000, 5.0);
+        s.import_audio(&wav).unwrap();
+        let r = s.analyze().unwrap();
+        assert_eq!(r.len(), 2);
+        assert_eq!(
+            r[0].keys[0].key,
+            accordo_domain::KeySignature::new(1, accordo_domain::Mode::Minor).unwrap(),
+            "Mi menor"
+        );
+        assert_eq!(r[0].keys.len(), 3);
+        assert!(r[1].seconds > 4.9 && r[1].track_id.is_some());
     }
 
     #[test]

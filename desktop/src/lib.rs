@@ -184,6 +184,26 @@ async fn export_wav(state: State<'_, Shared>, path: String) -> ApiResult<f64> {
 }
 
 #[tauri::command]
+fn transpose_project(state: State<'_, Shared>, steps: i8, semitones: i8) -> ApiResult<ProjectView> {
+    lock(&state)?.transpose_project(accordo_domain::Interval::new(steps, semitones))
+}
+
+#[tauri::command]
+fn change_instrument(
+    state: State<'_, Shared>,
+    track_id: Uuid,
+    instrument_id: String,
+    octaves: i8,
+) -> ApiResult<ProjectView> {
+    lock(&state)?.change_instrument(track_id, &instrument_id, octaves)
+}
+
+#[tauri::command]
+async fn analyze(state: State<'_, Shared>) -> ApiResult<Vec<session::AnalysisSource>> {
+    lock(&state)?.analyze()
+}
+
+#[tauri::command]
 fn audio_transport(state: State<'_, Shared>) -> ApiResult<TransportView> {
     lock(&state)?.transport()
 }
@@ -247,6 +267,9 @@ pub fn run() {
             import_midi,
             export_midi,
             export_wav,
+            transpose_project,
+            change_instrument,
+            analyze,
             recent_projects,
             forget_recent,
         ])

@@ -16,6 +16,7 @@ accordo-store = { path = "crates/accordo-store" }
 accordo-audio = { path = "crates/accordo-audio" }
 accordo-notation = { path = "crates/accordo-notation" }
 accordo-interop = { path = "crates/accordo-interop" }
+accordo-analysis = { path = "crates/accordo-analysis" }
 symphonia = { version = "0.5", default-features = false, features = ["wav", "flac", "mp3", "ogg", "vorbis", "pcm", "aiff"] }
 cpal = "0.15"
 rubato = "0.15"

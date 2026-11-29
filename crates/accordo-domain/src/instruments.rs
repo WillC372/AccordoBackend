@@ -93,7 +93,7 @@ macro_rules! inst {
     };
 }
 
-/// Catálogo inicial (Fase 2). Se ampliará hasta al menos 60 instrumentos.
+/// Catálogo de instrumentos (Fase 2).
 pub static CATALOG: &[InstrumentDef] = &[
     // Teclados
     inst!(
