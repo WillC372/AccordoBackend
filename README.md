@@ -1,83 +1,67 @@
-# ACCORDO
+# ACCORDO — Backend
 
 *The Art of Music, Reimagined.*
 
-ACCORDO es una plataforma de escritorio para crear, editar, analizar, interpretar y producir música, con asistencia de inteligencia artificial local. Este repositorio contiene todo el código: núcleo musical en Rust, interfaz en React y, en fases posteriores, el servicio de IA en Python.
+Núcleo de ACCORDO en Rust: modelo musical, formato de proyecto, motor de audio y la capa de escritorio (Tauri) que expone todo ello a la interfaz. La interfaz vive en el repositorio hermano [AccordoFrontend](https://github.com/WillC372/AccordoFrontend).
 
-> **Estado:** Fase 1 (Fundamentos) en curso. Consulta [docs/estado.md](docs/estado.md) para ver qué funciona hoy y qué falta. Nada de lo que no aparece ahí está implementado.
+> **Estado:** Fase 1 (Fundamentos) avanzada. Consulta [docs/estado.md](docs/estado.md): lo que no aparece ahí como completo no está implementado.
 
-## Decisiones del proyecto
-
-| Tema | Decisión |
-| --- | --- |
-| Plataforma | Windows 10/11 x64 primero; macOS y Linux solo tras probarse (Fase 7) |
-| Hardware | Debe funcionar en cualquier PC (4 núcleos, 8 GB, sin GPU); la GPU acelera si existe |
-| IA | Solo modelos locales; ningún dato sale del equipo |
-| Licencias de terceros | Se planifica como producto comercial: se excluyen modelos y sonidos con licencia no comercial |
-| Marco legal de derechos | Colombia (Ley 23 de 1982, Ley 1915 de 2018, Decisión Andina 351) |
-
-## Estructura
+## Contenido
 
 ```
-accordo/
-├─ apps/desktop/          Aplicación Tauri 2
-│  ├─ src/                Interfaz React + TypeScript
-│  └─ src-tauri/          Comandos IPC y sesión (Rust)
+AccordoBackend/
 ├─ crates/
-│  ├─ accordo-domain/     Modelo musical: tiempo, alturas, proyecto, derechos, deshacer
-│  ├─ accordo-audio/      Decodificación, remuestreo, mezcla y salida en tiempo real
-│  └─ accordo-store/      Formato .accordo: SQLite + medios, versiones, recuperación
-├─ packages/design-tokens/ Colores, tipografía y espaciado (fuente única)
-├─ docs/                  Documentación en español
-└─ .github/workflows/     Integración continua e instalador de Windows
+│  ├─ accordo-domain/   Tiempo, alturas, proyecto, derechos, comandos con deshacer
+│  ├─ accordo-store/    Formato .accordo: SQLite + medios, versiones, recuperación
+│  └─ accordo-audio/    Decodificación, remuestreo, mezcla y salida en tiempo real
+├─ desktop/             Aplicación Tauri 2: sesión, comandos IPC, autoguardado
+├─ docs/                Estado, formato de proyecto, licencias, instalador
+└─ .github/workflows/   CI (Linux y Windows) e instalador de Windows
 ```
 
-## Requisitos para desarrollar
+## Cómo se relacionan los dos repositorios
 
-- [Rust](https://rustup.rs/) estable (1.85 o superior).
-- [Node.js](https://nodejs.org/) 22 y [pnpm](https://pnpm.io/) 10.
-- **Windows:** WebView2 (incluido en Windows 10/11 actualizados) y las *Build Tools* de Visual Studio con el componente "Desarrollo para el escritorio con C++".
-- **Linux (solo desarrollo):** `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev`.
+| Repositorio | Responsabilidad | Tecnología |
+| --- | --- | --- |
+| AccordoBackend (este) | Lógica musical, persistencia, audio, IA (fases futuras), comandos IPC, empaquetado | Rust, Tauri 2 |
+| AccordoFrontend | Pantallas, componentes, sistema de diseño, textos en español | React, TypeScript, Vite |
 
-## Comandos
+El contrato entre ambos son los comandos IPC de `desktop/src/lib.rs`; el frontend los refleja en `src/lib/api.ts`. Un cambio de contrato requiere actualizar ambos repositorios. Detalle en [docs/arquitectura-repos.md](docs/arquitectura-repos.md).
 
-Instalar dependencias (una vez):
+## Desarrollo local
+
+Clona los dos repositorios **uno al lado del otro** (la configuración de Tauri busca `../AccordoFrontend/dist`):
+
+```
+proyectos/
+├─ AccordoBackend/
+└─ AccordoFrontend/
+```
+
+Requisitos: Rust estable, Node.js 22 con pnpm 10 y, en Windows, las *Build Tools* de Visual Studio ("Desarrollo para el escritorio con C++") y WebView2.
+
+Terminal 1, servidor de la interfaz:
 
 ```bash
-pnpm install
+cd AccordoFrontend && pnpm install && pnpm dev
 ```
 
-Ejecutar la aplicación en modo desarrollo:
+Terminal 2, aplicación de escritorio:
 
 ```bash
-pnpm --filter @accordo/desktop tauri dev
+cd AccordoBackend/desktop && npx @tauri-apps/cli@2.13.0 dev
 ```
 
-Ejecutar todas las pruebas:
+Pruebas del núcleo (no necesitan el frontend):
 
 ```bash
 cargo test --workspace
 ```
 
-```bash
-pnpm test
-```
+## Instalador de Windows
 
-Construir el instalador de Windows (desde Windows):
-
-```bash
-pnpm --filter @accordo/desktop tauri build
-```
-
-Los instaladores quedan en `target/release/bundle/msi/` y `target/release/bundle/nsis/`. La integración continua también los genera en cada cambio de `main` (artefacto `accordo-windows-installers`).
-
-## Documentación
-
-- [Estado actual y limitaciones](docs/estado.md)
-- [Formato de proyecto .accordo](docs/formato-proyecto.md)
-- [Sistema de diseño](docs/diseno.md)
-- Documento de planeación completo: compartido aparte como documento de Claude Docs.
+Se construye con el flujo **Instalador Windows** de GitHub Actions (manual o al publicar una etiqueta `v*`). Ver [docs/instalador.md](docs/instalador.md), incluido el único ajuste necesario porque AccordoFrontend es privado.
 
 ## Licencia
 
-Pendiente de decisión del propietario del proyecto. Hasta entonces, todos los derechos reservados. Las dependencias de terceros y sus licencias se listan en [docs/licencias.md](docs/licencias.md).
+Pendiente de decisión del propietario. Hasta entonces, todos los derechos reservados. Dependencias de terceros en [docs/licencias.md](docs/licencias.md).

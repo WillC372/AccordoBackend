@@ -1,6 +1,6 @@
 # Estado de ACCORDO
 
-Última actualización: 29 de noviembre de 2026 · Fase 1 (Fundamentos) en curso.
+Última actualización: 29 de noviembre de 2026 · Fase 1 (Fundamentos) en curso. El código se divide en AccordoBackend (este repositorio) y AccordoFrontend.
 
 Este documento es la referencia honesta de qué funciona. Si algo no aparece como **Completo**, no debe considerarse disponible.
 
@@ -19,12 +19,12 @@ Este documento es la referencia honesta de qué funciona. Si algo no aparece com
 | Copias de seguridad rotativas | Completo | Últimas 10 antes de cada guardado | Prueba de rotación y restauración |
 | Proyectos recientes | Completo | Marca los que ya no existen | Prueba en la sesión y verificación manual |
 | Interfaz: bienvenida y espacio de proyecto | Parcial | Crear/abrir, propiedades musicales, pistas de audio, transporte, créditos, derechos, versiones, atajos (Ctrl+N/O/S/Z/Y, Espacio) | 7 pruebas de UI con IPC **simulado**; verificación manual de la app real en Linux |
-| Sistema de diseño | Completo (base) | Tokens oscuro/claro con contraste AA verificado; fuentes OFL incluidas | 52 pruebas de contraste |
+| Sistema de diseño | Completo (base) | En AccordoFrontend: tokens oscuro/claro con contraste AA verificado; fuentes OFL incluidas | 52 pruebas de contraste |
 | Tema claro | Parcial | Tokens listos; falta el selector en Configuración | — |
 | Importación de audio | Completo | WAV, FLAC, MP3, OGG/Vorbis y AIFF; se valida decodificando antes de copiar; límite de 3 h; la grabación queda como «procedencia desconocida» hasta clasificarla | Pruebas con archivos generados y con archivos falsos |
 | Reproducción de audio | Completo (básica) | Motor en tiempo real sin bloqueos; remuestreo a la frecuencia del dispositivo; mezcla con volumen, silencio y solo; transporte con reproducir, pausa, detener y barra espaciadora | Pruebas de mezcla al sample; verificación real: tono de 440 Hz reproducido por la app y grabado desde un dispositivo virtual midió 439,6 Hz con el nivel esperado |
 | Reclasificar derechos | Completo | Cambio de estado deshacible desde la lista de derechos | Prueba de dominio y verificación manual |
-| Instalador Windows | Preparado, sin verificar | Configuración MSI/NSIS y CI en `windows-latest` | **No se ha ejecutado aún**: requiere subir el repositorio a GitHub |
+| Instalador Windows | Preparado, sin verificar | Flujo `installer.yml` que une backend y frontend | **No se ha ejecutado aún**; necesita acceso de lectura a AccordoFrontend (docs/instalador.md) |
 | Importación, partitura, multipista, IA | Pendiente | Fases 2 a 6 del plan | — |
 
 ## Plataformas
@@ -43,6 +43,6 @@ Este documento es la referencia honesta de qué funciona. Si algo no aparece com
 - Importar un archivo largo bloquea otras acciones del proyecto mientras se decodifica (la interfaz sigue respondiendo).
 
 - Guardar reescribe todas las tablas del proyecto en una transacción. Es seguro, pero será lento con proyectos de decenas de miles de notas; se optimizará con guardado incremental antes de la Fase 3.
-- Los tipos TypeScript del contrato IPC se mantienen a mano (`apps/desktop/src/lib/api.ts`); se generarán desde Rust más adelante.
+- Los tipos TypeScript del contrato IPC se mantienen a mano (`src/lib/api.ts` en AccordoFrontend); se generarán desde Rust más adelante.
 - El símbolo del logotipo es una versión vectorial provisional basada en el concepto de los mockups; falta el diseño final de marca y su variante para 16 px.
 - La lista de proyectos recientes se guarda como JSON en la carpeta de datos de la aplicación (se reconstruye si se pierde).

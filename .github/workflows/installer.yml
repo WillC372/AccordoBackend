@@ -1,0 +1,57 @@
+# Construye los instaladores de Windows uniendo este repositorio con AccordoFrontend.
+#
+# AccordoFrontend es privado: el token automático de GitHub Actions solo puede leer
+# este repositorio. Para leer el otro, crea un secreto FRONTEND_REPO_TOKEN con un
+# token de acceso de solo lectura a AccordoFrontend (ver docs/instalador.md).
+# Si AccordoFrontend se hace público, el secreto no es necesario.
+name: Instalador Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      frontend_ref:
+        description: Rama, etiqueta o commit de AccordoFrontend
+        default: main
+  push:
+    tags: ["v*"]
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Código del backend
+        uses: actions/checkout@v4
+        with:
+          path: AccordoBackend
+      - name: Código del frontend
+        uses: actions/checkout@v4
+        with:
+          repository: WillC372/AccordoFrontend
+          ref: ${{ github.event.inputs.frontend_ref || 'main' }}
+          path: AccordoFrontend
+          token: ${{ secrets.FRONTEND_REPO_TOKEN || github.token }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: AccordoBackend
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: AccordoFrontend/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Compilar interfaz
+        working-directory: AccordoFrontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Construir instaladores MSI y NSIS
+        working-directory: AccordoBackend/desktop
+        run: npx --yes @tauri-apps/cli@2.13.0 build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: accordo-windows-installers
+          path: |
+            AccordoBackend/target/release/bundle/msi/*.msi
+            AccordoBackend/target/release/bundle/nsis/*.exe
+          if-no-files-found: error

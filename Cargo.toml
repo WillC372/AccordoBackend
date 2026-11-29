@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/desktop/src-tauri"]
+members = ["crates/*", "desktop"]
 
 [workspace.package]
 version = "0.1.0"
@@ -8,7 +8,7 @@ edition = "2024"
 rust-version = "1.85"
 authors = ["ACCORDO contributors"]
 license = "LicenseRef-ACCORDO-Pending"
-repository = "https://github.com/WillC372/accordo"
+repository = "https://github.com/WillC372/AccordoBackend"
 
 [workspace.dependencies]
 accordo-domain = { path = "crates/accordo-domain" }

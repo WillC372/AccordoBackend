@@ -5,4 +5,4 @@ dist/
 .DS_Store
 .env
 .env.*
-apps/desktop/src-tauri/gen/
+desktop/gen/
