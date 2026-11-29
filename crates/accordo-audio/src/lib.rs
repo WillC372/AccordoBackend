@@ -9,12 +9,14 @@ pub mod buffer;
 pub mod decode;
 pub mod engine;
 pub mod mixer;
+pub mod peaks;
 pub mod resample;
 
 pub use buffer::AudioBuffer;
 pub use decode::{AudioInfo, decode_file, probe_file};
 pub use engine::{AudioEngine, TransportState};
 pub use mixer::{MixClip, MixGraph, MixTrack, db_to_gain};
+pub use peaks::{FRAMES_PER_PEAK, Peaks};
 
 use thiserror::Error;
 

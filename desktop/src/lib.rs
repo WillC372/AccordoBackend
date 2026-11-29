@@ -149,6 +149,11 @@ async fn audio_seek(state: State<'_, Shared>, seconds: f64) -> ApiResult<Transpo
 }
 
 #[tauri::command]
+async fn asset_peaks(state: State<'_, Shared>, asset_id: Uuid) -> ApiResult<session::PeaksView> {
+    lock(&state)?.asset_peaks(asset_id)
+}
+
+#[tauri::command]
 fn audio_transport(state: State<'_, Shared>) -> ApiResult<TransportView> {
     lock(&state)?.transport()
 }
@@ -205,6 +210,7 @@ pub fn run() {
             audio_stop,
             audio_seek,
             audio_transport,
+            asset_peaks,
             recent_projects,
             forget_recent,
         ])

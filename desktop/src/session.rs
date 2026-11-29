@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use accordo_audio::{
-    AudioBuffer, AudioEngine, AudioError, MixClip, MixGraph, MixTrack, db_to_gain,
+    AudioBuffer, AudioEngine, AudioError, FRAMES_PER_PEAK, MixClip, MixGraph, MixTrack, Peaks,
+    db_to_gain,
 };
 use accordo_domain::{
     Clip, Command, DomainError, History, Project, RightsLayer, RightsRecord, RightsStatus,
@@ -68,6 +69,29 @@ pub struct TrackView {
     pub instrument_id: Option<String>,
     pub note_count: usize,
     pub clip_count: usize,
+    pub clips: Vec<ClipView>,
+}
+
+/// Clip de audio; posiciones en muestras a la frecuencia del proyecto.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipView {
+    pub id: Uuid,
+    pub asset_id: Uuid,
+    pub start_frame: u64,
+    pub source_offset_frame: u64,
+    pub length_frames: u64,
+    pub gain_db: f32,
+}
+
+/// Picos de un medio para dibujar su forma de onda (valores −127..127).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PeaksView {
+    pub sample_rate: u32,
+    pub frames_per_peak: u32,
+    pub min: Vec<i8>,
+    pub max: Vec<i8>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -94,6 +118,8 @@ pub struct ProjectView {
     pub contributors: Vec<accordo_domain::Contributor>,
     pub rights: Vec<accordo_domain::RightsRecord>,
     pub missing_media: Vec<Uuid>,
+    /// Frecuencia del proyecto: base de las posiciones de los clips.
+    pub sample_rate: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -128,6 +154,8 @@ pub struct Session {
     audio: Option<AudioEngine>,
     /// Audio decodificado por (sha256, frecuencia).
     buffers: HashMap<(String, u32), Arc<AudioBuffer>>,
+    /// Picos por sha256.
+    peaks: HashMap<String, Arc<Peaks>>,
 }
 
 const MAX_RECENT: usize = 20;
@@ -247,6 +275,7 @@ impl Session {
             data_dir,
             audio: None,
             buffers: HashMap::new(),
+            peaks: HashMap::new(),
         }
     }
 
@@ -299,11 +328,24 @@ impl Session {
                     instrument_id: t.part.as_ref().map(|p| p.instrument_id.clone()),
                     note_count: t.part.as_ref().map_or(0, |p| p.notes.len()),
                     clip_count: t.clips.len(),
+                    clips: t
+                        .clips
+                        .iter()
+                        .map(|c| ClipView {
+                            id: c.id,
+                            asset_id: c.asset_id,
+                            start_frame: c.start_frame,
+                            source_offset_frame: c.source_offset_frame,
+                            length_frames: c.length_frames,
+                            gain_db: c.gain_db,
+                        })
+                        .collect(),
                 })
                 .collect(),
             contributors: p.contributors.clone(),
             rights: p.rights.clone(),
             missing_media: o.pkg.missing_media(p),
+            sample_rate: p.sample_rate,
         })
     }
 
@@ -388,6 +430,7 @@ impl Session {
             });
         }
         self.buffers.clear();
+        self.peaks.clear();
         Ok(())
     }
 
@@ -580,6 +623,64 @@ impl Session {
         self.buffers.insert((sha, rate), Arc::new(decoded));
         self.sync_audio();
         self.view()
+    }
+
+    /// Picos de forma de onda de un medio: memoria → `cache/` → cálculo.
+    pub fn asset_peaks(&mut self, asset_id: Uuid) -> ApiResult<PeaksView> {
+        let o = self.current()?;
+        let asset = o
+            .project
+            .assets
+            .iter()
+            .find(|a| a.id == asset_id)
+            .ok_or(DomainError::AssetNotFound(asset_id))?
+            .clone();
+        let cache_file = o
+            .pkg
+            .root()
+            .join("cache")
+            .join(format!("peaks-{}.bin", asset.sha256));
+        let media = o.pkg.root().join(&asset.relative_path);
+        let peaks = match self.peaks.get(&asset.sha256) {
+            Some(p) => p.clone(),
+            None => {
+                let from_disk = fs::read(&cache_file)
+                    .ok()
+                    .and_then(|b| Peaks::from_bytes(&b).ok());
+                let peaks = match from_disk {
+                    Some(p) => p,
+                    None => {
+                        let native = self
+                            .buffers
+                            .iter()
+                            .find(|((sha, rate), _)| {
+                                *sha == asset.sha256 && Some(*rate) == asset.sample_rate
+                            })
+                            .map(|(_, b)| b.clone());
+                        let buffer = match native {
+                            Some(b) => b,
+                            None => Arc::new(accordo_audio::decode_file(&media)?),
+                        };
+                        let p = Peaks::compute(&buffer, FRAMES_PER_PEAK);
+                        // La caché es regenerable: un fallo al escribirla no es un error.
+                        let tmp = cache_file.with_extension("tmp");
+                        if fs::write(&tmp, p.to_bytes()).is_ok() {
+                            let _ = fs::rename(&tmp, &cache_file);
+                        }
+                        p
+                    }
+                };
+                let p = Arc::new(peaks);
+                self.peaks.insert(asset.sha256.clone(), p.clone());
+                p
+            }
+        };
+        Ok(PeaksView {
+            sample_rate: peaks.sample_rate,
+            frames_per_peak: peaks.frames_per_peak,
+            min: peaks.min.clone(),
+            max: peaks.max.clone(),
+        })
     }
 
     fn engine(&mut self) -> ApiResult<&AudioEngine> {
@@ -787,6 +888,41 @@ mod tests {
         let v = s.undo().unwrap();
         assert!(v.tracks.is_empty() && v.rights.is_empty());
         assert!(s.open.as_ref().unwrap().project.assets.is_empty());
+    }
+
+    #[test]
+    fn peaks_are_cached_on_disk() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Picos").unwrap();
+        let wav = dir.path().join("p.wav");
+        write_sine(&wav, 48_000, 1.0);
+        let v = s.import_audio(&wav).unwrap();
+        let asset = v.tracks[0].clips[0].asset_id;
+        assert_eq!(v.sample_rate, 48_000);
+        assert_eq!(v.tracks[0].clips[0].length_frames, 48_000);
+        let p = s.asset_peaks(asset).unwrap();
+        assert_eq!(p.min.len(), 48_000usize.div_ceil(FRAMES_PER_PEAK as usize));
+        assert!(
+            p.max.iter().copied().max().unwrap() >= 62,
+            "seno de amplitud 0,5"
+        );
+        let cache = PathBuf::from(&v.path).join("cache");
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
+        // Reabrir: se leen de la caché aunque falte el medio original.
+        s.save().unwrap();
+        s.close_project().unwrap();
+        let r = s.open_project(Path::new(&v.path)).unwrap();
+        let media = PathBuf::from(&v.path).join("media");
+        for e in fs::read_dir(&media).unwrap() {
+            fs::remove_file(e.unwrap().path()).unwrap();
+        }
+        assert_eq!(s.asset_peaks(asset).unwrap(), p);
+        assert_eq!(
+            r.project.missing_media.len(),
+            0,
+            "se comprobó antes de borrar"
+        );
+        assert!(s.asset_peaks(Uuid::new_v4()).is_err());
     }
 
     #[test]

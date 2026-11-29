@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::DomainError;
-use crate::model::{AssetRef, NoteEvent, Project, Track};
+use crate::model::{AssetRef, Clip, NoteEvent, Project, Track};
 use crate::pitch::Interval;
 use crate::rights::{Contributor, RightsRecord};
 use crate::time::{KeyChange, Tick, TimeSignature};
@@ -110,6 +110,14 @@ pub enum Command {
     AddAsset {
         asset: AssetRef,
     },
+    /// Quita clips de una pista y añade otros, como una sola acción.
+    /// Cubre mover, dividir, recortar, duplicar y borrar clips.
+    ReplaceClips {
+        label: String,
+        track: Uuid,
+        remove: Vec<Uuid>,
+        add: Vec<Clip>,
+    },
     RemoveAsset {
         id: Uuid,
     },
@@ -143,6 +151,7 @@ impl Command {
             Self::Batch { label, .. } => label,
             Self::RestoreSnapshot { .. } => "cmd.restore_version",
             Self::AddAsset { .. } => "cmd.add_asset",
+            Self::ReplaceClips { label, .. } => label,
             Self::RemoveAsset { .. } => "cmd.remove_asset",
         }
     }
@@ -359,6 +368,52 @@ impl Command {
                 incoming.modified_ms = p.modified_ms;
                 Self::RestoreSnapshot {
                     project: Box::new(std::mem::replace(p, incoming)),
+                }
+            }
+            Self::ReplaceClips {
+                label,
+                track,
+                remove,
+                add,
+            } => {
+                for c in &add {
+                    if c.length_frames == 0 {
+                        return Err(DomainError::ZeroDuration);
+                    }
+                    if !p.assets.iter().any(|a| a.id == c.asset_id) {
+                        return Err(DomainError::AssetNotFound(c.asset_id));
+                    }
+                }
+                let t = p.track_mut(track)?;
+                for id in &remove {
+                    if !t.clips.iter().any(|c| c.id == *id) {
+                        return Err(DomainError::ClipNotFound(*id));
+                    }
+                }
+                for c in &add {
+                    let kept_elsewhere =
+                        t.clips.iter().any(|x| x.id == c.id) && !remove.contains(&c.id);
+                    if kept_elsewhere || add.iter().filter(|x| x.id == c.id).count() > 1 {
+                        return Err(DomainError::DuplicateClip(c.id));
+                    }
+                }
+                let mut removed = Vec::with_capacity(remove.len());
+                t.clips.retain(|c| {
+                    if remove.contains(&c.id) {
+                        removed.push(c.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+                let added_ids = add.iter().map(|c| c.id).collect();
+                t.clips.extend(add);
+                t.clips.sort_by_key(|c| (c.start_frame, c.id));
+                Self::ReplaceClips {
+                    label,
+                    track,
+                    remove: added_ids,
+                    add: removed,
                 }
             }
             Self::AddAsset { asset } => {
@@ -755,6 +810,148 @@ mod tests {
                 .apply(&mut p)
                 .is_err()
         );
+    }
+
+    fn project_with_audio_clip() -> (Project, Uuid, Clip) {
+        let mut p = Project::new("Audio", 0).unwrap();
+        let asset = AssetRef {
+            id: Uuid::new_v4(),
+            sha256: "ab".repeat(32),
+            original_name: "a.wav".into(),
+            relative_path: "media/a.wav".into(),
+            byte_len: 10,
+            format: "wav".into(),
+            sample_rate: Some(48_000),
+            channels: Some(2),
+            frames: Some(96_000),
+        };
+        let clip = Clip {
+            id: Uuid::new_v4(),
+            asset_id: asset.id,
+            start_frame: 0,
+            source_offset_frame: 0,
+            length_frames: 96_000,
+            gain_db: 0.0,
+        };
+        let mut t = Track::new_audio("Audio");
+        t.clips.push(clip.clone());
+        let id = t.id;
+        p.assets.push(asset);
+        p.tracks.push(t);
+        (p, id, clip)
+    }
+
+    #[test]
+    fn split_and_move_clips_are_undoable() {
+        let (mut p, track, clip) = project_with_audio_clip();
+        let original = p.clone();
+        let mut h = History::new();
+        // Dividir en 1 s.
+        let left = Clip {
+            id: Uuid::new_v4(),
+            length_frames: 48_000,
+            ..clip.clone()
+        };
+        let right = Clip {
+            id: Uuid::new_v4(),
+            start_frame: 48_000,
+            source_offset_frame: 48_000,
+            length_frames: 48_000,
+            ..clip.clone()
+        };
+        h.execute(
+            &mut p,
+            Command::ReplaceClips {
+                label: "cmd.split_clip".into(),
+                track,
+                remove: vec![clip.id],
+                add: vec![right.clone(), left.clone()],
+            },
+        )
+        .unwrap();
+        let clips = &p.tracks[0].clips;
+        assert_eq!(clips.len(), 2);
+        assert_eq!(
+            clips[0].id, left.id,
+            "los clips quedan ordenados por inicio"
+        );
+        // Mover la mitad derecha a 3 s.
+        let moved = Clip {
+            start_frame: 144_000,
+            ..right.clone()
+        };
+        h.execute(
+            &mut p,
+            Command::ReplaceClips {
+                label: "cmd.move_clip".into(),
+                track,
+                remove: vec![right.id],
+                add: vec![moved],
+            },
+        )
+        .unwrap();
+        assert_eq!(p.tracks[0].clips[1].start_frame, 144_000);
+        assert_eq!(h.undo_label(), Some("cmd.move_clip"));
+        while h.undo(&mut p).unwrap() {}
+        assert_eq!(p, original);
+    }
+
+    #[test]
+    fn replace_clips_validates() {
+        let (mut p, track, clip) = project_with_audio_clip();
+        let before = p.clone();
+        let zero = Clip {
+            id: Uuid::new_v4(),
+            length_frames: 0,
+            ..clip.clone()
+        };
+        assert!(
+            Command::ReplaceClips {
+                label: "x".into(),
+                track,
+                remove: vec![],
+                add: vec![zero]
+            }
+            .apply(&mut p)
+            .is_err()
+        );
+        let foreign = Clip {
+            id: Uuid::new_v4(),
+            asset_id: Uuid::new_v4(),
+            ..clip.clone()
+        };
+        assert!(
+            Command::ReplaceClips {
+                label: "x".into(),
+                track,
+                remove: vec![],
+                add: vec![foreign]
+            }
+            .apply(&mut p)
+            .is_err()
+        );
+        assert!(
+            Command::ReplaceClips {
+                label: "x".into(),
+                track,
+                remove: vec![Uuid::new_v4()],
+                add: vec![]
+            }
+            .apply(&mut p)
+            .is_err()
+        );
+        let dup = clip.clone();
+        assert!(
+            Command::ReplaceClips {
+                label: "x".into(),
+                track,
+                remove: vec![],
+                add: vec![dup]
+            }
+            .apply(&mut p)
+            .is_err()
+        );
+        assert_eq!(p, before);
     }
 
     #[test]

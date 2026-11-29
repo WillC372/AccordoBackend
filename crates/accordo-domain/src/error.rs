@@ -48,6 +48,10 @@ pub enum DomainError {
     AssetInUse(uuid::Uuid),
     #[error("rights record {0} not found")]
     RightsNotFound(uuid::Uuid),
+    #[error("clip {0} not found")]
+    ClipNotFound(uuid::Uuid),
+    #[error("clip {0} already exists")]
+    DuplicateClip(uuid::Uuid),
 }
 
 impl DomainError {
@@ -75,6 +79,8 @@ impl DomainError {
             Self::AssetNotFound(_) => "domain.asset_not_found",
             Self::AssetInUse(_) => "domain.asset_in_use",
             Self::RightsNotFound(_) => "domain.rights_not_found",
+            Self::ClipNotFound(_) => "domain.clip_not_found",
+            Self::DuplicateClip(_) => "domain.duplicate_clip",
         }
     }
 }
