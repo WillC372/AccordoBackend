@@ -1,0 +1,14 @@
+[package]
+name = "accordo-notation"
+description = "Conversión del modelo musical de ACCORDO a notación MEI para su grabado."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+accordo-domain.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

@@ -6,6 +6,7 @@
 
 pub mod command;
 pub mod error;
+pub mod instruments;
 pub mod model;
 pub mod pitch;
 pub mod rights;

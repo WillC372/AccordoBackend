@@ -84,6 +84,38 @@ pub struct ClipView {
     pub gain_db: f32,
 }
 
+/// Instrumento del catálogo, para elegirlo en la interfaz.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InstrumentView {
+    pub id: String,
+    pub name: String,
+    pub family: accordo_domain::instruments::Family,
+    pub low: u8,
+    pub high: u8,
+    pub notes: String,
+    pub staves: usize,
+    pub transposing: bool,
+    pub needs_validation: bool,
+}
+
+/// Partitura grabada de una pista y las notas del modelo que la componen.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreView {
+    pub track_id: Uuid,
+    pub instrument_id: String,
+    pub mei: String,
+    /// Tic de inicio de cada compás y final del último.
+    pub measure_bounds: Vec<u64>,
+    pub ppq: u32,
+    pub staves: usize,
+    pub low: Option<u8>,
+    pub high: Option<u8>,
+    /// Notas tal como están en el modelo (se devuelven modificadas en los comandos).
+    pub notes: Vec<accordo_domain::NoteEvent>,
+}
+
 /// Picos de un medio para dibujar su forma de onda (valores −127..127).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -625,6 +657,70 @@ impl Session {
         self.view()
     }
 
+    pub fn instrument_catalog(&self) -> Vec<InstrumentView> {
+        accordo_domain::instruments::CATALOG
+            .iter()
+            .map(|d| InstrumentView {
+                id: d.id.into(),
+                name: d.name_es.into(),
+                family: d.family,
+                low: d.low,
+                high: d.high,
+                notes: d.notes_es.into(),
+                staves: d.staves.len(),
+                transposing: d.transposition != accordo_domain::Interval::UNISON,
+                needs_validation: d.needs_validation,
+            })
+            .collect()
+    }
+
+    /// Añade una pista de instrumento con las claves y transposición del catálogo.
+    pub fn add_instrument_track(&mut self, instrument_id: &str) -> ApiResult<ProjectView> {
+        let def = accordo_domain::instruments::instrument(instrument_id).ok_or_else(|| {
+            ApiError::new(
+                "session.unknown_instrument",
+                format!("unknown instrument {instrument_id}"),
+            )
+        })?;
+        let o = self.current_mut()?;
+        let mut track = Track::new_instrument(def.name_es, def.new_part());
+        track.color = (o.project.tracks.len() % 8) as u8;
+        let index = o.project.tracks.len();
+        o.history.execute(
+            &mut o.project,
+            Command::AddTrack {
+                index,
+                track: Box::new(track),
+            },
+        )?;
+        self.sync_audio();
+        self.view()
+    }
+
+    /// Partitura de una pista de instrumento.
+    pub fn score_view(&self, track_id: Uuid) -> ApiResult<ScoreView> {
+        let o = self.current()?;
+        let track = o.project.track(track_id)?;
+        let part = track
+            .part
+            .as_ref()
+            .ok_or(DomainError::TrackHasNoPart(track_id))?;
+        let render = accordo_notation::render_track(&o.project, track)
+            .ok_or(DomainError::TrackHasNoPart(track_id))?;
+        let def = accordo_domain::instruments::instrument(&part.instrument_id);
+        Ok(ScoreView {
+            track_id,
+            instrument_id: part.instrument_id.clone(),
+            mei: render.mei,
+            measure_bounds: render.measure_bounds,
+            ppq: accordo_domain::PPQ,
+            staves: part.staves.len(),
+            low: def.map(|d| d.low),
+            high: def.map(|d| d.high),
+            notes: part.notes.clone(),
+        })
+    }
+
     /// Picos de forma de onda de un medio: memoria → `cache/` → cálculo.
     pub fn asset_peaks(&mut self, asset_id: Uuid) -> ApiResult<PeaksView> {
         let o = self.current()?;
@@ -923,6 +1019,55 @@ mod tests {
             "se comprobó antes de borrar"
         );
         assert!(s.asset_peaks(Uuid::new_v4()).is_err());
+    }
+
+    #[test]
+    fn instrument_tracks_and_score() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Partitura").unwrap();
+        let catalog = s.instrument_catalog();
+        assert!(
+            catalog
+                .iter()
+                .any(|i| i.id == "andean.quena" && i.needs_validation)
+        );
+        assert!(
+            catalog
+                .iter()
+                .any(|i| i.id == "woodwinds.clarinet_bb" && i.transposing)
+        );
+        let v = s.add_instrument_track("andean.quena").unwrap();
+        let track = v.tracks[0].id;
+        assert_eq!(v.tracks[0].name, "Quena");
+        assert_eq!(v.tracks[0].instrument_id.as_deref(), Some("andean.quena"));
+        let note = accordo_domain::NoteEvent::new(
+            accordo_domain::Tick(0),
+            accordo_domain::Tick(960),
+            accordo_domain::SpelledPitch::new(Step::A, 0, 4).unwrap(),
+        )
+        .unwrap();
+        s.execute(Command::InsertNote {
+            track,
+            note: note.clone(),
+        })
+        .unwrap();
+        let score = s.score_view(track).unwrap();
+        assert_eq!(score.notes, vec![note.clone()]);
+        assert_eq!(score.measure_bounds.len(), 5);
+        assert!(score.mei.contains(&format!("n{}_0", note.id.simple())));
+        assert_eq!((score.low, score.high), (Some(67), Some(98)));
+        assert_eq!(
+            s.add_instrument_track("no.existe").unwrap_err().code,
+            "session.unknown_instrument"
+        );
+        // Una pista de audio no tiene partitura.
+        let wav = dir.path().join("a.wav");
+        write_sine(&wav, 48_000, 0.1);
+        let v = s.import_audio(&wav).unwrap();
+        assert_eq!(
+            s.score_view(v.tracks[1].id).unwrap_err().code,
+            "domain.track_has_no_part"
+        );
     }
 
     #[test]

@@ -21,6 +21,7 @@ version = "0.1.0"
 dependencies = [
  "accordo-audio",
  "accordo-domain",
+ "accordo-notation",
  "accordo-store",
  "hound",
  "serde",
@@ -40,6 +41,14 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "accordo-notation"
+version = "0.1.0"
+dependencies = [
+ "accordo-domain",
  "uuid",
 ]
 

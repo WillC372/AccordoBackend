@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 accordo-domain.workspace = true
 accordo-store.workspace = true
 accordo-audio.workspace = true
+accordo-notation.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true

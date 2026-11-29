@@ -154,6 +154,21 @@ async fn asset_peaks(state: State<'_, Shared>, asset_id: Uuid) -> ApiResult<sess
 }
 
 #[tauri::command]
+fn instrument_catalog(state: State<'_, Shared>) -> ApiResult<Vec<session::InstrumentView>> {
+    Ok(lock(&state)?.instrument_catalog())
+}
+
+#[tauri::command]
+fn add_instrument_track(state: State<'_, Shared>, instrument_id: String) -> ApiResult<ProjectView> {
+    lock(&state)?.add_instrument_track(&instrument_id)
+}
+
+#[tauri::command]
+fn score_view(state: State<'_, Shared>, track_id: Uuid) -> ApiResult<session::ScoreView> {
+    lock(&state)?.score_view(track_id)
+}
+
+#[tauri::command]
 fn audio_transport(state: State<'_, Shared>) -> ApiResult<TransportView> {
     lock(&state)?.transport()
 }
@@ -211,6 +226,9 @@ pub fn run() {
             audio_seek,
             audio_transport,
             asset_peaks,
+            instrument_catalog,
+            add_instrument_track,
+            score_view,
             recent_projects,
             forget_recent,
         ])
