@@ -13,7 +13,7 @@ use accordo_audio::{
 };
 use accordo_domain::{
     Clip, Command, DomainError, History, Project, RightsLayer, RightsRecord, RightsStatus,
-    RightsSubject, Step, Track, TrackKind,
+    RightsSubject, SpelledPitch, Step, Tick, Track, TrackKind,
 };
 use accordo_store::{ProjectPackage, StoreError, VersionInfo, now_ms};
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,16 @@ impl From<AudioError> for ApiError {
 impl From<accordo_interop::InteropError> for ApiError {
     fn from(e: accordo_interop::InteropError) -> Self {
         Self::new(e.code(), e.to_string())
+    }
+}
+
+impl From<accordo_ai::AiError> for ApiError {
+    fn from(e: accordo_ai::AiError) -> Self {
+        match e {
+            accordo_ai::AiError::Audio(a) => a.into(),
+            accordo_ai::AiError::Cancelled => Self::new("ai.cancelled", "cancelled"),
+            accordo_ai::AiError::Model(m) => Self::new("ai.model", m),
+        }
     }
 }
 
@@ -211,6 +221,118 @@ pub struct Session {
     buffers: HashMap<(String, u32), Arc<AudioBuffer>>,
     /// Picos por sha256.
     peaks: HashMap<String, Arc<Peaks>>,
+    /// Modelo de transcripción, cargado la primera vez que se usa.
+    transcriber: Option<Arc<accordo_ai::transcribe::Transcriber>>,
+}
+
+/// Trabajo de transcripción preparado con la sesión bloqueada y ejecutado sin
+/// bloquearla (la interfaz y el transporte siguen respondiendo).
+pub struct TranscriptionJob {
+    project_id: Uuid,
+    audio: AudioBuffer,
+    /// Inicio del clip en la línea de tiempo, en segundos.
+    offset_seconds: f64,
+    source_name: String,
+    track_name: String,
+    transcriber: Arc<accordo_ai::transcribe::Transcriber>,
+}
+
+/// Opciones de transcripción para un instrumento de destino.
+/// `ignore_weak`: descarta notas con activación < 0,4 (suelen ser armónicos).
+/// `instrument_range`: solo alturas dentro del registro del instrumento.
+pub fn transcription_options(
+    instrument_id: &str,
+    ignore_weak: bool,
+    instrument_range: bool,
+) -> ApiResult<accordo_ai::transcribe::Options> {
+    let def = accordo_domain::instruments::instrument(instrument_id).ok_or_else(|| {
+        ApiError::new(
+            "session.unknown_instrument",
+            format!("unknown instrument {instrument_id}"),
+        )
+    })?;
+    let mut o = accordo_ai::transcribe::Options::default();
+    if ignore_weak {
+        o.min_amplitude = 0.4;
+    }
+    if instrument_range {
+        o.min_midi = def.low.max(o.min_midi);
+        o.max_midi = def.high.min(o.max_midi);
+    }
+    Ok(o)
+}
+
+impl TranscriptionJob {
+    pub fn run(
+        &self,
+        options: &accordo_ai::transcribe::Options,
+    ) -> ApiResult<Vec<accordo_ai::transcribe::DetectedNote>> {
+        Ok(self
+            .transcriber
+            .transcribe(&self.audio, options, &mut |_| true)?)
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionResult {
+    pub project: ProjectView,
+    pub track_id: Option<Uuid>,
+    pub note_count: usize,
+}
+
+/// Rejilla de cuantización de la transcripción: semicorchea.
+pub const TRANSCRIPTION_GRID: u64 = accordo_domain::PPQ as u64 / 4;
+
+/// Convierte notas detectadas (segundos) en notas del modelo: cuantiza a la
+/// rejilla con el mapa de tempo, deletrea según la tonalidad vigente, reparte
+/// en pentagramas y resuelve solapamientos de la misma altura.
+pub fn detected_to_notes(
+    project: &Project,
+    part: &accordo_domain::Part,
+    detected: &[accordo_ai::transcribe::DetectedNote],
+    offset_seconds: f64,
+) -> Vec<accordo_domain::NoteEvent> {
+    let g = TRANSCRIPTION_GRID;
+    let q = |s: f64| {
+        let t = project.tempo.seconds_to_tick(offset_seconds + s).0;
+        (t + g / 2) / g * g
+    };
+    let mut out: Vec<accordo_domain::NoteEvent> = Vec::new();
+    let mut sorted: Vec<_> = detected.iter().collect();
+    sorted.sort_by(|a, b| {
+        a.start_seconds
+            .total_cmp(&b.start_seconds)
+            .then(a.midi.cmp(&b.midi))
+    });
+    for d in sorted {
+        let start = q(d.start_seconds);
+        let end = q(d.end_seconds).max(start + g);
+        // Misma altura: la anterior termina donde empieza la nueva; si empiezan
+        // juntas, se conserva la primera.
+        if let Some(prev) = out
+            .iter_mut()
+            .rev()
+            .find(|n| n.pitch.midi() == d.midi && n.start.0 + n.duration.0 > start)
+        {
+            if prev.start.0 >= start {
+                continue;
+            }
+            prev.duration = Tick(start - prev.start.0);
+        }
+        let key = project.keys.key_at(Tick(start));
+        let pitch = SpelledPitch::spell_midi(d.midi, key);
+        let Ok(mut n) = accordo_domain::NoteEvent::new(Tick(start), Tick(end - start), pitch)
+        else {
+            continue;
+        };
+        n.velocity = ((d.amplitude * 127.0).round() as u8).clamp(1, 127);
+        n.status = accordo_domain::NoteStatus::Automatic;
+        n.confidence = Some(d.amplitude.clamp(0.0, 1.0));
+        n.staff = u8::from(part.staves.len() > 1 && d.midi < 60);
+        out.push(n);
+    }
+    out
 }
 
 const MAX_RECENT: usize = 20;
@@ -408,6 +530,7 @@ impl Session {
             audio: None,
             buffers: HashMap::new(),
             peaks: HashMap::new(),
+            transcriber: None,
         }
     }
 
@@ -1114,21 +1237,13 @@ impl Session {
         self.view()
     }
 
-    /// Procesa un clip de audio: tempo y/o tono independientes (`stretch`) o
-    /// velocidad tipo cinta (`varispeed`). No destructivo: crea un medio nuevo,
-    /// conserva el original y copia sus registros de derechos (una sola acción).
-    pub fn process_clip(
-        &mut self,
+    /// Clip, medio y audio del segmento que suena (a la frecuencia del medio).
+    fn clip_segment(
+        &self,
         track: Uuid,
         clip_id: Uuid,
-        mode: &str,
-        tempo_ratio: f64,
-        semitones: f32,
-    ) -> ApiResult<ProjectView> {
-        let o = self
-            .open
-            .as_ref()
-            .ok_or_else(|| ApiError::new("session.no_project", "no project is open"))?;
+    ) -> ApiResult<(Clip, accordo_domain::AssetRef, AudioBuffer, f64)> {
+        let o = self.current()?;
         let t = o.project.track(track)?;
         let clip = t
             .clips
@@ -1154,7 +1269,6 @@ impl Session {
             Some(b) => b,
             None => Arc::new(accordo_audio::decode_file(root.join(&asset.relative_path))?),
         };
-        // Segmento del clip en muestras del medio.
         let ratio = native.sample_rate as f64 / project_rate;
         let from = ((clip.source_offset_frame as f64) * ratio).round() as usize;
         let to =
@@ -1168,6 +1282,123 @@ impl Session {
             left: native.left[from..to].to_vec(),
             right: native.right[from..to].to_vec(),
         };
+        Ok((clip, asset, segment, ratio))
+    }
+
+    /// Prepara la transcripción de un clip (rápido; con la sesión bloqueada).
+    pub fn prepare_transcription(
+        &mut self,
+        track: Uuid,
+        clip: Uuid,
+    ) -> ApiResult<TranscriptionJob> {
+        let (c, asset, audio, _) = self.clip_segment(track, clip)?;
+        let o = self.current()?;
+        let track_name = o.project.track(track)?.name.clone();
+        let offset_seconds = c.start_frame as f64 / o.project.sample_rate as f64;
+        let project_id = o.project.id;
+        let transcriber = match &self.transcriber {
+            Some(t) => t.clone(),
+            None => {
+                let t = Arc::new(accordo_ai::transcribe::Transcriber::new()?);
+                self.transcriber = Some(t.clone());
+                t
+            }
+        };
+        Ok(TranscriptionJob {
+            project_id,
+            audio,
+            offset_seconds,
+            source_name: asset.original_name,
+            track_name,
+            transcriber,
+        })
+    }
+
+    /// Añade el resultado como pista nueva de `instrument_id` (una acción deshacible).
+    pub fn apply_transcription(
+        &mut self,
+        job: &TranscriptionJob,
+        detected: &[accordo_ai::transcribe::DetectedNote],
+        instrument_id: &str,
+    ) -> ApiResult<TranscriptionResult> {
+        let def = accordo_domain::instruments::instrument(instrument_id).ok_or_else(|| {
+            ApiError::new(
+                "session.unknown_instrument",
+                format!("unknown instrument {instrument_id}"),
+            )
+        })?;
+        let o = self.current_mut()?;
+        if o.project.id != job.project_id {
+            return Err(ApiError::new("session.project_changed", "project changed"));
+        }
+        let mut part = def.new_part();
+        let notes = detected_to_notes(&o.project, &part, detected, job.offset_seconds);
+        let note_count = notes.len();
+        if note_count == 0 {
+            return Ok(TranscriptionResult {
+                project: self.view()?,
+                track_id: None,
+                note_count: 0,
+            });
+        }
+        for n in notes {
+            part.insert_note(n);
+        }
+        let mut track = Track::new_instrument(
+            format!("{} (transcripción de {})", def.name_es, job.track_name),
+            part,
+        );
+        track.color = (o.project.tracks.len() % 8) as u8;
+        let track_id = track.id;
+        let index = o.project.tracks.len();
+        o.history.execute(
+            &mut o.project,
+            Command::Batch {
+                label: "cmd.transcribe".into(),
+                commands: vec![
+                    Command::AddRights {
+                        record: RightsRecord {
+                            id: Uuid::new_v4(),
+                            subject: RightsSubject::Track(track_id),
+                            layer: RightsLayer::Composition,
+                            status: RightsStatus::Unknown,
+                            attribution: None,
+                            source: Some(job.source_name.clone()),
+                            notes: Some(format!(
+                                "Transcrito automáticamente (Basic Pitch) de «{}»",
+                                job.source_name
+                            )),
+                        },
+                    },
+                    Command::AddTrack {
+                        index,
+                        track: Box::new(track),
+                    },
+                ],
+            },
+        )?;
+        self.sync_audio();
+        Ok(TranscriptionResult {
+            project: self.view()?,
+            track_id: Some(track_id),
+            note_count,
+        })
+    }
+
+    /// Procesa un clip de audio: tempo y/o tono independientes (`stretch`) o
+    /// velocidad tipo cinta (`varispeed`). No destructivo: crea un medio nuevo,
+    /// conserva el original y copia sus registros de derechos (una sola acción).
+    pub fn process_clip(
+        &mut self,
+        track: Uuid,
+        clip_id: Uuid,
+        mode: &str,
+        tempo_ratio: f64,
+        semitones: f32,
+    ) -> ApiResult<ProjectView> {
+        let (clip, asset, segment, ratio) = self.clip_segment(track, clip_id)?;
+        let o = self.current()?;
+        let root = o.pkg.root().to_path_buf();
         let processed = match mode {
             "stretch" => accordo_audio::stretch::stretch(&segment, tempo_ratio, semitones)?,
             "varispeed" => accordo_audio::stretch::varispeed(&segment, tempo_ratio)?,
@@ -1559,6 +1790,134 @@ mod tests {
         let v = s.undo().unwrap();
         assert!(v.tracks.is_empty() && v.rights.is_empty());
         assert!(s.open.as_ref().unwrap().project.assets.is_empty());
+    }
+
+    /// Melodía con armónicos y envolvente (más parecida a un instrumento que un seno).
+    fn write_melody(path: &Path, sr: u32, notes: &[(f32, f32, u8)], seconds: f32) {
+        let mut buf = vec![0.0f32; (sr as f32 * seconds) as usize];
+        for &(start, dur, midi) in notes {
+            let f = 440.0 * 2f32.powf((midi as f32 - 69.0) / 12.0);
+            let a = (start * sr as f32) as usize;
+            let n = (dur * sr as f32) as usize;
+            for i in 0..n.min(buf.len() - a) {
+                let t = i as f32 / sr as f32;
+                let env = (t / 0.01).min(1.0) * (-2.5 * t).exp();
+                let v: f32 = (1..=4)
+                    .map(|h| (std::f32::consts::TAU * f * h as f32 * t).sin() / h as f32)
+                    .sum();
+                buf[a + i] += 0.3 * env * v;
+            }
+        }
+        accordo_interop::write_wav(path, &buf, &buf, sr).unwrap();
+    }
+
+    #[test]
+    fn transcribes_audio_clip_into_new_track() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Transcripción").unwrap();
+        s.execute(Command::SetTempo {
+            at: Tick(0),
+            bpm: 120.0,
+        })
+        .unwrap();
+        s.execute(Command::SetKey {
+            change: accordo_domain::KeyChange {
+                at: Tick(0),
+                key: accordo_domain::KeySignature::new(2, accordo_domain::Mode::Major).unwrap(),
+                confidence: None,
+            },
+        })
+        .unwrap();
+        let wav = dir.path().join("Toma violín.wav");
+        // La4 Si4 Do♯5 Re5: negras a 120 BPM desde el pulso 2.
+        let melody = [
+            (0.5, 0.48, 69u8),
+            (1.0, 0.48, 71),
+            (1.5, 0.48, 73),
+            (2.0, 0.9, 74),
+        ];
+        write_melody(&wav, 44_100, &melody, 3.5);
+        let v = s.import_audio(&wav).unwrap();
+        let (track, clip) = (v.tracks[0].id, v.tracks[0].clips[0].id);
+
+        let options = transcription_options("strings.violin", true, true).unwrap();
+        assert_eq!((options.min_midi, options.max_midi), (55, 105));
+        let job = s.prepare_transcription(track, clip).unwrap();
+        let detected = job.run(&options).unwrap();
+        let r = s
+            .apply_transcription(&job, &detected, "strings.violin")
+            .unwrap();
+        assert_eq!(r.note_count, 4, "{detected:#?}");
+        let new = r.track_id.unwrap();
+        assert_eq!(r.project.undo_label.as_deref(), Some("cmd.transcribe"));
+        assert!(
+            r.project.tracks[1]
+                .name
+                .contains("transcripción de Toma violín")
+        );
+        let notes = &s.score_view(new).unwrap().notes;
+        let got: Vec<(u64, String)> = notes
+            .iter()
+            .map(|n| (n.start.0, n.pitch.to_string()))
+            .collect();
+        let names: Vec<(u64, String)> = [(960, "A4"), (1920, "B4"), (2880, "C#5"), (3840, "D5")]
+            .iter()
+            .map(|(t, n)| (*t, n.to_string()))
+            .collect();
+        assert_eq!(got, names);
+        assert!(
+            notes
+                .iter()
+                .all(|n| n.status == accordo_domain::NoteStatus::Automatic
+                    && n.confidence.is_some_and(|c| c >= 0.4)
+                    && n.duration.0 >= TRANSCRIPTION_GRID)
+        );
+        // Procedencia registrada y una sola acción deshacible.
+        assert!(r.project.rights.iter().any(|x| {
+            x.notes
+                .as_deref()
+                .is_some_and(|n| n.contains("Basic Pitch"))
+        }));
+        let v = s.undo().unwrap();
+        assert_eq!(v.tracks.len(), 1);
+    }
+
+    #[test]
+    fn detected_notes_are_quantized_spelled_and_deduplicated() {
+        use accordo_ai::transcribe::DetectedNote;
+        let p = Project::new("Q", 0).unwrap(); // 120 BPM, Do mayor
+        let part = accordo_domain::instruments::instrument("keys.piano")
+            .unwrap()
+            .new_part();
+        let d = |s: f64, e: f64, midi: u8| DetectedNote {
+            start_seconds: s,
+            end_seconds: e,
+            midi,
+            amplitude: 0.7,
+        };
+        let notes = detected_to_notes(
+            &p,
+            &part,
+            &[
+                d(0.02, 0.49, 61), // Do♯4 casi en la negra 3 (offset 1 s)
+                d(0.26, 0.40, 61), // misma altura solapada: corta la anterior
+                d(0.26, 0.30, 61), // duplicado en el mismo instante: se descarta
+                d(0.0, 0.01, 48),  // muy corta: dura al menos una semicorchea; pentagrama inferior
+            ],
+            1.0,
+        );
+        let v: Vec<(u64, u64, String, u8)> = notes
+            .iter()
+            .map(|n| (n.start.0, n.duration.0, n.pitch.to_string(), n.staff))
+            .collect();
+        assert_eq!(
+            v,
+            vec![
+                (1920, 240, "C3".into(), 1),
+                (1920, 480, "C#4".into(), 0),
+                (2400, 240, "C#4".into(), 0),
+            ]
+        );
     }
 
     #[test]

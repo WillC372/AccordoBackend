@@ -1,0 +1,16 @@
+[package]
+name = "accordo-ai"
+description = "Modelos locales de ACCORDO: transcripción de audio a notas (Basic Pitch)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+accordo-audio.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tract-onnx = "0.23"
+
+[lints]
+workspace = true

@@ -23,6 +23,8 @@ Criterio del proyecto: solo se incorporan dependencias, modelos y sonidos cuya l
 | roxmltree | Lectura de MusicXML | MIT / Apache-2.0 |
 | zip | Lectura de MusicXML comprimido (.mxl) | MIT |
 | hound | Escritura WAV (y pruebas) | Apache-2.0 |
+| tract-onnx 0.23 (Sonos) | Ejecución local de modelos ONNX en CPU, sin red | MIT / Apache-2.0 (sus 160 dependencias transitivas: MIT, Apache-2.0, BSD o equivalentes; ninguna copyleft) |
+| **Modelo Basic Pitch** (Spotify, ICASSP 2022), `crates/accordo-ai/models/basic-pitch/nmp.onnx` | Transcripción de audio a notas; va incluido en el binario (≈230 KB) | Apache-2.0 (código y pesos). Se incluyen `LICENSE` y `NOTICE`; el NOTICE debe acompañar a cada distribución. Origen y hash en el README de esa carpeta |
 | proptest, tempfile | Solo pruebas | MIT / Apache-2.0 |
 | Verovio 6.4.1 (en AccordoFrontend) | Grabado de partituras (WebAssembly) | LGPL-3.0: se distribuye como archivo separado y reemplazable (`verovio-module-*.js`), sin modificar; se incluirá su aviso de licencia en «Acerca de» y en el instalador |
 | React, React DOM | Interfaz | MIT |

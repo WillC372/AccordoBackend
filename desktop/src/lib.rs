@@ -163,6 +163,31 @@ fn add_instrument_track(state: State<'_, Shared>, instrument_id: String) -> ApiR
     lock(&state)?.add_instrument_track(&instrument_id)
 }
 
+/// Transcribe un clip de audio a una pista nueva. El modelo se ejecuta en un
+/// hilo aparte sin bloquear la sesión.
+#[tauri::command]
+async fn transcribe_clip(
+    state: State<'_, Shared>,
+    track_id: Uuid,
+    clip_id: Uuid,
+    instrument_id: String,
+    ignore_weak: bool,
+    instrument_range: bool,
+) -> ApiResult<session::TranscriptionResult> {
+    let options = session::transcription_options(&instrument_id, ignore_weak, instrument_range)?;
+    let job = lock(&state)?.prepare_transcription(track_id, clip_id)?;
+    let (job, notes) = tauri::async_runtime::spawn_blocking(move || {
+        let notes = job.run(&options);
+        (job, notes)
+    })
+    .await
+    .map_err(|e| ApiError {
+        code: "ai.model".into(),
+        message: e.to_string(),
+    })?;
+    lock(&state)?.apply_transcription(&job, &notes?, &instrument_id)
+}
+
 #[tauri::command]
 fn practice_report(
     state: State<'_, Shared>,
@@ -295,6 +320,7 @@ pub fn run() {
             add_instrument_track,
             score_view,
             practice_report,
+            transcribe_clip,
             import_midi,
             export_midi,
             import_score,
