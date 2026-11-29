@@ -11,12 +11,18 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Sin información de depuración: los modelos incluidos y tract hacen que los
+  # artefactos de prueba llenen el disco del runner.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   linux:
     name: Núcleo (Linux)
     runs-on: ubuntu-24.04
     steps:
+      - name: Liberar espacio en disco del runner
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - uses: actions/checkout@v4
       - name: Dependencias de sistema (Tauri y ALSA)
         run: |
