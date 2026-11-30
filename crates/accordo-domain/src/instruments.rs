@@ -422,7 +422,7 @@ pub static CATALOG: &[InstrumentDef] = &[
         NONE,
         67,
         98,
-        75,
+        77,
         true,
         "Afinada en Sol; bisel en U. Registro de partida Sol4–Re7."
     ),
@@ -434,7 +434,7 @@ pub static CATALOG: &[InstrumentDef] = &[
         NONE,
         62,
         93,
-        75,
+        77,
         true,
         "Quena grave en Re, una cuarta más grave que la quena."
     ),
@@ -533,6 +533,151 @@ pub static CATALOG: &[InstrumentDef] = &[
         116,
         true,
         "Membrana de cuero; golpes en parche y aro."
+    ), // Tradicionales colombianos. Registros y afinaciones de referencia: deben
+    // validarlos intérpretes. Sonido: programa General MIDI más cercano.
+    inst!(
+        "traditional.tiple",
+        "Tiple colombiano",
+        Andean,
+        TREBLE_8VB,
+        OCT_DOWN,
+        50,
+        81,
+        25,
+        true,
+        "Cuatro órdenes triples afinados Re Sol Si Mi (como las cuatro cuerdas agudas de la guitarra), con cuerdas a la octava en los órdenes graves; se escribe una octava arriba."
+    ),
+    inst!(
+        "traditional.bandola",
+        "Bandola andina colombiana",
+        Andean,
+        TREBLE,
+        NONE,
+        54,
+        88,
+        25,
+        true,
+        "Seis órdenes (dobles y triples) afinados por cuartas; se toca con plectro y lleva la melodía en el trío andino."
+    ),
+    inst!(
+        "traditional.cuatro",
+        "Cuatro llanero",
+        Andean,
+        TREBLE_8VB,
+        OCT_DOWN,
+        57,
+        79,
+        24,
+        true,
+        "Cuatro cuerdas La Re Fa♯ Si con afinación reentrante; rasgueo rítmico del joropo; se escribe una octava arriba."
+    ),
+    inst!(
+        "traditional.arpa_llanera",
+        "Arpa llanera",
+        Andean,
+        GRAND,
+        NONE,
+        36,
+        91,
+        46,
+        true,
+        "Arpa diatónica de unas 32 cuerdas, sin pedales; bajos (bordones) y melodía en el joropo."
+    ),
+    inst!(
+        "traditional.gaita_hembra",
+        "Gaita hembra",
+        Andean,
+        TREBLE,
+        NONE,
+        67,
+        86,
+        74,
+        true,
+        "Flauta de cardón con cabeza de cera y pluma; cinco orificios; lleva la melodía."
+    ),
+    inst!(
+        "traditional.gaita_macho",
+        "Gaita macho",
+        Andean,
+        TREBLE,
+        NONE,
+        67,
+        79,
+        74,
+        true,
+        "Dos orificios; se toca con una mano mientras la otra agita la maraca; hace el acompañamiento."
+    ),
+    inst!(
+        "traditional.flauta_millo",
+        "Flauta de millo",
+        Andean,
+        TREBLE,
+        NONE,
+        72,
+        96,
+        72,
+        true,
+        "Caña de millo con lengüeta tallada en el mismo tubo (idioglota); cuatro orificios; sonido agudo y penetrante."
+    ),
+    inst!(
+        "traditional.marimba_chonta",
+        "Marimba de chonta",
+        Andean,
+        TREBLE,
+        NONE,
+        55,
+        86,
+        12,
+        true,
+        "Tablillas de palma de chonta sobre resonadores de guadua; afinación propia del Pacífico, no temperada."
+    ),
+    inst!(
+        "traditional.tambora",
+        "Tambora",
+        Andean,
+        PERC,
+        NONE,
+        35,
+        81,
+        0,
+        true,
+        "Parche y aro (golpe en la madera); alturas = sonidos GM de percusión."
+    ),
+    inst!(
+        "traditional.alegre",
+        "Tambor alegre",
+        Andean,
+        PERC,
+        NONE,
+        35,
+        81,
+        0,
+        true,
+        "Tambor de cumbia que improvisa; alturas = sonidos GM de percusión (congas)."
+    ),
+    inst!(
+        "traditional.guacharaca",
+        "Guacharaca",
+        Andean,
+        PERC,
+        NONE,
+        35,
+        81,
+        0,
+        true,
+        "Raspador de caña con trinche; alturas = sonidos GM de percusión (güiro corto y largo, Do♯5 y Re5)."
+    ),
+    inst!(
+        "traditional.maracas",
+        "Maracas",
+        Andean,
+        PERC,
+        NONE,
+        35,
+        81,
+        0,
+        true,
+        "Alturas = sonidos GM de percusión (maracas, La♯4)."
     ),
 ];
 
@@ -582,6 +727,40 @@ mod tests {
         assert_eq!(written("woodwinds.tenor_sax").to_string(), "D6");
         assert_eq!(written("strings.guitar").to_string(), "C6");
         assert_eq!(written("andean.quena").to_string(), "C5");
+    }
+
+    #[test]
+    fn colombian_traditional_instruments() {
+        for id in [
+            "traditional.tiple",
+            "traditional.bandola",
+            "traditional.cuatro",
+            "traditional.arpa_llanera",
+            "traditional.gaita_hembra",
+            "traditional.gaita_macho",
+            "traditional.flauta_millo",
+            "traditional.marimba_chonta",
+            "traditional.tambora",
+            "traditional.alegre",
+            "traditional.guacharaca",
+            "traditional.maracas",
+        ] {
+            let i = instrument(id).unwrap_or_else(|| panic!("{id}"));
+            assert!(i.needs_validation, "{id}");
+            assert_eq!(i.family, Family::Andean);
+        }
+        // El tiple se escribe una octava arriba, como la guitarra.
+        let tiple = instrument("traditional.tiple").unwrap();
+        assert_eq!(tiple.transposition, OCT_DOWN);
+        assert_eq!(
+            instrument("traditional.arpa_llanera")
+                .unwrap()
+                .new_part()
+                .staves
+                .len(),
+            2
+        );
+        assert_eq!(CATALOG.len(), 48);
     }
 
     #[test]
