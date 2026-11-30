@@ -437,6 +437,76 @@ impl LearnJob {
     }
 }
 
+/// Segundos máximos analizados al identificar un ritmo.
+pub const IDENTIFY_MAX_SECONDS: f64 = 120.0;
+
+/// Identificación del ritmo de un clip frente a las plantillas de la
+/// biblioteca (separación en un hilo aparte).
+pub struct IdentifyJob {
+    audio: AudioBuffer,
+    patterns: Vec<accordo_style::RhythmPattern>,
+    source: String,
+    trimmed: bool,
+    separator: Arc<accordo_ai::separate::Separator>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IdentifyResult {
+    #[serde(flatten)]
+    pub identification: accordo_style::identify::Identification,
+    pub source: String,
+}
+
+impl IdentifyJob {
+    pub fn run(&self) -> ApiResult<IdentifyResult> {
+        use accordo_ai::separate::Mode;
+        use accordo_style::learn::{drum_onsets, onsets};
+        let stems = self
+            .separator
+            .separate(&self.audio, Mode::FourStems, &mut |_| true)?;
+        let mono = |name: &str| -> Vec<f32> {
+            stems
+                .iter()
+                .find(|s| s.name == name)
+                .map(|s| {
+                    s.audio
+                        .left
+                        .iter()
+                        .zip(&s.audio.right)
+                        .map(|(l, r)| 0.5 * (l + r))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let sr = accordo_ai::separate::SAMPLE_RATE;
+        let drums = drum_onsets(&mono("drums"), sr);
+        let bass = onsets(&mono("bass"), sr, 30.0, 400.0);
+        let harmony = onsets(&mono("other"), sr, 100.0, 8000.0);
+        let seconds = self.audio.duration_seconds();
+        let layers = accordo_style::identify::AudioLayers {
+            drums: [&drums[0], &drums[1], &drums[2]],
+            bass: &bass,
+            harmony: &harmony,
+            seconds,
+        };
+        let mut identification = accordo_style::identify::identify(&layers, &self.patterns);
+        if self.trimmed {
+            identification.summary.insert(
+                1,
+                format!(
+                    "Solo se analizaron los primeros {} s del clip.",
+                    IDENTIFY_MAX_SECONDS as u32
+                ),
+            );
+        }
+        Ok(IdentifyResult {
+            identification,
+            source: self.source.clone(),
+        })
+    }
+}
+
 /// Ritmo del catálogo y sus plantillas.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1767,6 +1837,43 @@ impl Session {
             source: asset.original_name,
             separator,
             transcriber,
+        })
+    }
+
+    /// Prepara la identificación del ritmo de un clip con las plantillas guardadas.
+    pub fn prepare_identification(&mut self, track: Uuid, clip: Uuid) -> ApiResult<IdentifyJob> {
+        let patterns = self.list_patterns();
+        if patterns.is_empty() {
+            return Err(ApiError::new(
+                "style.no_patterns",
+                "there are no rhythm patterns to compare with",
+            ));
+        }
+        let (_, asset, mut audio, _) = self.clip_segment(track, clip)?;
+        if audio.duration_seconds() < 4.0 {
+            return Err(ApiError::new(
+                "style.too_short",
+                "the clip must last at least 4 seconds",
+            ));
+        }
+        let max = (IDENTIFY_MAX_SECONDS * audio.sample_rate as f64) as usize;
+        let trimmed = audio.frames() > max;
+        audio.left.truncate(max);
+        audio.right.truncate(max);
+        let separator = match &self.separator {
+            Some(s) => s.clone(),
+            None => {
+                let s = Arc::new(accordo_ai::separate::Separator::new()?);
+                self.separator = Some(s.clone());
+                s
+            }
+        };
+        Ok(IdentifyJob {
+            audio,
+            patterns,
+            source: asset.original_name,
+            trimmed,
+            separator,
         })
     }
 
@@ -3960,6 +4067,65 @@ mod tests {
                 .code,
             "style.too_short"
         );
+    }
+
+    #[test]
+    fn identifies_the_rhythm_of_a_clip_and_explains_it() {
+        // 12 s de un 3/4 a 150: bombo en el 1 y caja en el 2 y el 3.
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Identificar").unwrap();
+        let sr = 44_100usize;
+        let beat = sr * 60 / 150;
+        let mut buf = vec![0.0f32; sr * 12];
+        let mut seed = 3u32;
+        let mut b = 0;
+        while (b + 1) * beat < buf.len() {
+            let t0 = b * beat;
+            for i in 0..(sr / 5).min(buf.len() - t0) {
+                let x = i as f32 / sr as f32;
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                let noise = (seed >> 16) as f32 / 32_768.0 - 1.0;
+                buf[t0 + i] += if b % 3 == 0 {
+                    (std::f32::consts::TAU * 55.0 * x).sin() * (-x * 25.0).exp() * 0.8
+                } else {
+                    noise * (-x * 35.0).exp() * 0.4
+                };
+            }
+            b += 1;
+        }
+        let wav = dir.path().join("cancion.wav");
+        accordo_interop::write_wav(&wav, &buf, &buf, sr as u32).unwrap();
+        let v = s.import_audio(&wav).unwrap();
+        let (track, clip) = (v.tracks[0].id, v.tracks[0].clips[0].id);
+        // Sin plantillas no hay con qué comparar.
+        assert_eq!(
+            s.prepare_identification(track, clip).err().unwrap().code,
+            "style.no_patterns"
+        );
+        let sig = |n, d| accordo_domain::TimeSignature::new(n, d).unwrap();
+        let drum = |at, key| accordo_style::DrumHit {
+            at,
+            dur: 240,
+            key,
+            velocity: 100,
+        };
+        let mut waltz = accordo_style::RhythmPattern::new("Base", "Pasillo", sig(3, 4), 1);
+        waltz.percussion = vec![drum(0, 36), drum(960, 38), drum(1920, 38)];
+        let mut march = accordo_style::RhythmPattern::new("Base", "Pasacalle", sig(2, 4), 1);
+        march.percussion = vec![drum(0, 36), drum(960, 38)];
+        s.save_pattern(&waltz).unwrap();
+        s.save_pattern(&march).unwrap();
+        let r = s
+            .prepare_identification(track, clip)
+            .unwrap()
+            .run()
+            .unwrap();
+        assert_eq!(r.source, "cancion.wav");
+        let best = &r.identification.candidates[0];
+        assert_eq!(best.pattern_id, waltz.id, "{:#?}", r.identification.summary);
+        assert!((best.pulse_bpm - 150.0).abs() < 8.0, "{}", best.pulse_bpm);
+        assert!(r.identification.summary[1].contains("Pasillo"));
+        assert!(best.explanation.iter().any(|e| e.starts_with("Bombo:")));
     }
 
     #[test]

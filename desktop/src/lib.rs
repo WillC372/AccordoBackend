@@ -317,6 +317,23 @@ async fn learn_pattern(
         })?
 }
 
+/// Identifica el ritmo de un clip comparándolo con las plantillas guardadas
+/// (separación en un hilo aparte) y explica el resultado.
+#[tauri::command]
+async fn identify_rhythm(
+    state: State<'_, Shared>,
+    track_id: Uuid,
+    clip_id: Uuid,
+) -> ApiResult<session::IdentifyResult> {
+    let job = lock(&state)?.prepare_identification(track_id, clip_id)?;
+    tauri::async_runtime::spawn_blocking(move || job.run())
+        .await
+        .map_err(|e| ApiError {
+            code: "ai.model".into(),
+            message: e.to_string(),
+        })?
+}
+
 #[tauri::command]
 fn convert_rhythm(
     state: State<'_, Shared>,
@@ -500,6 +517,7 @@ pub fn run() {
             import_pattern,
             export_pattern,
             learn_pattern,
+            identify_rhythm,
             convert_rhythm,
             suggest_chords,
             apply_accompaniment,
