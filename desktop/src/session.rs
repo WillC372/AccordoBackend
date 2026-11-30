@@ -437,6 +437,18 @@ impl LearnJob {
     }
 }
 
+/// Ritmo del catálogo y sus plantillas.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenreView {
+    #[serde(flatten)]
+    pub genre: accordo_style::genres::Genre,
+    pub family_lead: Vec<String>,
+    pub family_base: Vec<String>,
+    pub patterns: usize,
+    pub validated: usize,
+}
+
 /// Petición de cambio de ritmo desde la interfaz.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1544,6 +1556,28 @@ impl Session {
         )?;
         self.sync_audio();
         self.view()
+    }
+
+    /// Catálogo de ritmos con cuántas plantillas tiene cada uno.
+    pub fn list_genres(&self) -> Vec<GenreView> {
+        let patterns = self.list_patterns();
+        accordo_style::genres::GENRES
+            .iter()
+            .map(|g| {
+                let mine: Vec<_> = patterns
+                    .iter()
+                    .filter(|p| p.genre_id.as_deref() == Some(g.id))
+                    .collect();
+                let (lead, base) = accordo_style::genres::family_instruments(g.family);
+                GenreView {
+                    genre: g.clone(),
+                    family_lead: lead.iter().map(|s| s.to_string()).collect(),
+                    family_base: base.iter().map(|s| s.to_string()).collect(),
+                    patterns: mine.len(),
+                    validated: mine.iter().filter(|p| p.validated).count(),
+                }
+            })
+            .collect()
     }
 
     fn patterns_dir(&self) -> PathBuf {
@@ -3283,6 +3317,25 @@ mod tests {
         assert_eq!(s.list_patterns().len(), 2);
         s.delete_pattern(a.id).unwrap();
         assert_eq!(s.list_patterns(), vec![copy]);
+        // Catálogo: una plantilla de pasillo validada.
+        let mut p = test_pattern(
+            "Base",
+            "Pasillo",
+            accordo_domain::TimeSignature::new(3, 4).unwrap(),
+        );
+        assert_eq!(p.genre_id.as_deref(), Some("pasillo"));
+        p.validated = true;
+        s.save_pattern(&p).unwrap();
+        let g = s.list_genres();
+        let pasillo = g.iter().find(|g| g.genre.id == "pasillo").unwrap();
+        assert_eq!((pasillo.patterns, pasillo.validated), (1, 1));
+        assert!(pasillo.family_lead.contains(&"andean.requinto".to_string()));
+        let json = serde_json::to_value(pasillo).unwrap();
+        assert_eq!(json["meters"][0], serde_json::json!([3, 4]));
+        assert_eq!(json["family"], "andean_mestizo");
+        let mut bad = p.clone();
+        bad.genre_id = Some("inventado".into());
+        assert!(s.save_pattern(&bad).is_err());
     }
 
     #[test]

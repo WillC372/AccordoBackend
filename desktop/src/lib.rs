@@ -257,6 +257,11 @@ fn apply_accompaniment(
 }
 
 #[tauri::command]
+fn list_genres(state: State<'_, Shared>) -> ApiResult<Vec<session::GenreView>> {
+    Ok(lock(&state)?.list_genres())
+}
+
+#[tauri::command]
 fn list_patterns(state: State<'_, Shared>) -> ApiResult<Vec<accordo_style::RhythmPattern>> {
     Ok(lock(&state)?.list_patterns())
 }
@@ -468,6 +473,7 @@ pub fn run() {
             add_instrument_track,
             score_view,
             practice_report,
+            list_genres,
             list_patterns,
             save_pattern,
             delete_pattern,

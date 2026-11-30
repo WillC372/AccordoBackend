@@ -58,9 +58,8 @@ impl SoundFontBank {
         // las partes queden a un nivel parecido al del audio importado.
         synth.set_master_volume(MASTER_VOLUME);
         let channel = if percussion { DRUM_CHANNEL } else { 0 };
-        if !percussion {
-            synth.process_midi_message(channel, 0xC0, program.min(127) as i32, 0);
-        }
+        // En el canal de percusión el programa elige el kit (0 estándar, 25 electrónico…).
+        synth.process_midi_message(channel, 0xC0, program.min(127) as i32, 0);
         // Eventos (instante, es_inicio, tecla, velocidad); los finales van antes
         // que los inicios en el mismo instante para repetir notas iguales.
         let mut events: Vec<(u64, bool, u8, u8)> = Vec::with_capacity(notes.len() * 2);
@@ -163,6 +162,14 @@ mod tests {
         let out = b.render(&kick, 0, true, 48_000).unwrap();
         assert!(out.peak() > 0.05);
         assert!(out.frames() < 48_000 * 3);
+        // El kit electrónico (programa 25) suena distinto del estándar.
+        let electronic = b.render(&kick, 25, true, 48_000).unwrap();
+        assert!(electronic.peak() > 0.05);
+        let n = out.frames().min(electronic.frames()).min(9_600);
+        let diff: f32 = (0..n)
+            .map(|i| (out.left[i] - electronic.left[i]).abs())
+            .sum();
+        assert!(diff > 1.0, "{diff}");
         let empty = b.render(&[], 0, false, 48_000).unwrap();
         assert_eq!(empty.frames(), 0);
     }

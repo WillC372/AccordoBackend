@@ -6,6 +6,7 @@
 //! referencia ([`learn`]). ACCORDO no trae patrones de géneros inventados.
 
 mod convert;
+pub mod genres;
 pub mod learn;
 mod pattern;
 

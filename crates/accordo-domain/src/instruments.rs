@@ -413,6 +413,78 @@ pub static CATALOG: &[InstrumentDef] = &[
         false,
         "Pentagrama de percusión; alturas = sonidos GM."
     ),
+    inst!(
+        "keys.accordion",
+        "Acordeón",
+        Keyboards,
+        TREBLE,
+        NONE,
+        53,
+        93,
+        21,
+        false,
+        "Teclado de la mano derecha; los bajos de la izquierda no se escriben aparte."
+    ),
+    inst!(
+        "keys.synth_lead",
+        "Sintetizador (solista)",
+        Keyboards,
+        TREBLE,
+        NONE,
+        36,
+        96,
+        81,
+        false,
+        "Sonido General MIDI de diente de sierra; melodías y punteos."
+    ),
+    inst!(
+        "keys.synth_pad",
+        "Sintetizador (colchón)",
+        Keyboards,
+        GRAND,
+        NONE,
+        36,
+        96,
+        89,
+        false,
+        "Sonido General MIDI de colchón cálido; armonías sostenidas."
+    ),
+    inst!(
+        "keys.synth_brass",
+        "Metales sintéticos",
+        Keyboards,
+        TREBLE,
+        NONE,
+        48,
+        84,
+        62,
+        false,
+        "Sonido General MIDI de metales sintéticos (tecnomerengue, tecnocumbia)."
+    ),
+    inst!(
+        "strings.electric_guitar",
+        "Guitarra eléctrica",
+        Strings,
+        TREBLE_8VB,
+        OCT_DOWN,
+        40,
+        86,
+        27,
+        false,
+        "Sonido limpio; se escribe una octava arriba."
+    ),
+    inst!(
+        "percussion.drum_machine",
+        "Batería electrónica",
+        Percussion,
+        PERC,
+        NONE,
+        35,
+        81,
+        25,
+        false,
+        "Kit electrónico (programa de batería 25 del banco); alturas = sonidos GM."
+    ),
     // Andinos y tradicionales
     inst!(
         "andean.quena",
@@ -668,6 +740,114 @@ pub static CATALOG: &[InstrumentDef] = &[
         "Raspador de caña con trinche; alturas = sonidos GM de percusión (güiro corto y largo, Do♯5 y Re5)."
     ),
     inst!(
+        "traditional.bandolin",
+        "Bandolín",
+        Andean,
+        TREBLE,
+        NONE,
+        55,
+        88,
+        25,
+        true,
+        "Cuerdas dobles con plectro; punteos y trémolos en la música andina tradicional."
+    ),
+    inst!(
+        "traditional.bombo_golpeador",
+        "Bombo golpeador",
+        Andean,
+        PERC,
+        NONE,
+        35,
+        81,
+        0,
+        true,
+        "Bombo de doble parche del Pacífico que lleva el bajo; alturas = sonidos GM de percusión (bombo y aro)."
+    ),
+    inst!(
+        "traditional.bombo_arrullador",
+        "Bombo arrullador",
+        Andean,
+        PERC,
+        NONE,
+        35,
+        81,
+        0,
+        true,
+        "Bombo del Pacífico que dialoga con el golpeador; alturas = sonidos GM de percusión."
+    ),
+    inst!(
+        "traditional.cununo",
+        "Cununos (hembra y macho)",
+        Andean,
+        PERC,
+        NONE,
+        35,
+        81,
+        0,
+        true,
+        "Tambores cónicos de un parche tocados con las manos; alturas = sonidos GM de percusión (congas)."
+    ),
+    inst!(
+        "traditional.guasa",
+        "Guasá",
+        Andean,
+        PERC,
+        NONE,
+        35,
+        81,
+        0,
+        true,
+        "Sonajero tubular de guadua con semillas; alturas = sonidos GM de percusión (cabasa y maracas)."
+    ),
+    inst!(
+        "traditional.llamador",
+        "Llamador",
+        Andean,
+        PERC,
+        NONE,
+        35,
+        81,
+        0,
+        true,
+        "Tambor que marca el contratiempo en la cumbia; alturas = sonidos GM de percusión (conga)."
+    ),
+    inst!(
+        "traditional.guira",
+        "Güira",
+        Andean,
+        PERC,
+        NONE,
+        35,
+        81,
+        0,
+        true,
+        "Raspador metálico del merengue y la cumbia; alturas = sonidos GM de percusión (cabasa y güiro)."
+    ),
+    inst!(
+        "traditional.tambora_dominicana",
+        "Tambora dominicana",
+        Andean,
+        PERC,
+        NONE,
+        35,
+        81,
+        0,
+        true,
+        "Tocada con mano y baqueta en el merengue; alturas = sonidos GM de percusión (tom y aro)."
+    ),
+    inst!(
+        "traditional.bombardino",
+        "Bombardino",
+        Andean,
+        BASS,
+        NONE,
+        40,
+        70,
+        58,
+        true,
+        "Metal grave de la banda de pueblo; sonido General MIDI de tuba."
+    ),
+    inst!(
         "traditional.maracas",
         "Maracas",
         Andean,
@@ -760,7 +940,7 @@ mod tests {
                 .len(),
             2
         );
-        assert_eq!(CATALOG.len(), 48);
+        assert_eq!(CATALOG.len(), 63);
     }
 
     #[test]

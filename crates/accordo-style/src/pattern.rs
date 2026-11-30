@@ -82,6 +82,9 @@ pub struct RhythmPattern {
     pub name: String,
     /// Género o ritmo («Bambuco sureño», «Cumbia»…).
     pub genre: String,
+    /// Ritmo del catálogo al que corresponde (ver [`crate::genres`]).
+    #[serde(default)]
+    pub genre_id: Option<String>,
     pub meter: TimeSignature,
     /// Compases que dura la plantilla (1..=4); se repite.
     pub bars: u8,
@@ -102,6 +105,10 @@ impl RhythmPattern {
             id: Uuid::new_v4(),
             name: name.to_owned(),
             genre: genre.to_owned(),
+            genre_id: crate::genres::GENRES
+                .iter()
+                .find(|g| g.name.eq_ignore_ascii_case(genre) || g.id == genre)
+                .map(|g| g.id.to_owned()),
             meter,
             bars,
             bass: Vec::new(),
@@ -125,6 +132,11 @@ impl RhythmPattern {
         let bad = |m: String| Err(StyleError::InvalidPattern(m));
         if self.name.trim().is_empty() || self.name.len() > 80 {
             return bad("name must have 1..=80 characters".into());
+        }
+        if let Some(id) = &self.genre_id {
+            if crate::genres::genre(id).is_none() {
+                return bad(format!("unknown rhythm {id}"));
+            }
         }
         if !(1..=4).contains(&self.bars) {
             return bad("bars must be 1..=4".into());
