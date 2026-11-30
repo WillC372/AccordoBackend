@@ -1285,7 +1285,9 @@ impl Session {
     /// Importa un archivo de audio como pista nueva. El material queda
     /// registrado con procedencia desconocida hasta que el usuario lo clasifique.
     pub fn import_audio(&mut self, path: &Path) -> ApiResult<ProjectView> {
-        const ALLOWED: [&str; 6] = ["wav", "flac", "mp3", "ogg", "aif", "aiff"];
+        const ALLOWED: [&str; 9] = [
+            "wav", "flac", "mp3", "ogg", "aif", "aiff", "m4a", "mp4", "aac",
+        ];
         let ext = path
             .extension()
             .and_then(|e| e.to_str())

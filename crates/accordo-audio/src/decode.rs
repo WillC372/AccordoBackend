@@ -44,13 +44,23 @@ fn open(path: &Path) -> Result<Box<dyn FormatReader>, AudioError> {
     Ok(probed.format)
 }
 
+/// Pista de audio que se sabe decodificar (en un video, la pista de imagen
+/// se ignora aunque vaya primero).
+fn is_audio(t: &symphonia::core::formats::Track) -> bool {
+    t.codec_params.codec != CODEC_TYPE_NULL
+        && t.codec_params.sample_rate.is_some()
+        && symphonia::default::get_codecs()
+            .get_codec(t.codec_params.codec)
+            .is_some()
+}
+
 /// Lee los metadatos sin decodificar todo el archivo.
 pub fn probe_file(path: impl AsRef<Path>) -> Result<AudioInfo, AudioError> {
     let format = open(path.as_ref())?;
     let track = format
         .tracks()
         .iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .find(|t| is_audio(t))
         .ok_or_else(|| AudioError::Unsupported("no audio track".into()))?;
     let p = &track.codec_params;
     let codec = symphonia::default::get_codecs()
@@ -77,7 +87,7 @@ pub fn decode_file(path: impl AsRef<Path>) -> Result<AudioBuffer, AudioError> {
     let track = format
         .tracks()
         .iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .find(|t| is_audio(t))
         .ok_or_else(|| AudioError::Unsupported("no audio track".into()))?;
     let track_id = track.id;
     let sample_rate = track
@@ -217,6 +227,25 @@ mod tests {
         assert!((buf.peak() - 0.5).abs() < 0.01);
         let f = estimate_freq(&buf.left, 44_100);
         assert!((f - 440.0).abs() < 2.0, "freq {f}");
+    }
+
+    /// AAC en M4A y la pista de audio de un video MP4 (imagen H.264 primero).
+    /// Archivos de prueba generados con ffmpeg: un La 440 Hz de 1 s.
+    #[test]
+    fn decodes_aac_in_m4a_and_mp4_video() {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        for (name, sr) in [("la440.m4a", 44_100), ("video-la440.mp4", 48_000)] {
+            let path = fixtures.join(name);
+            let info = probe_file(&path).unwrap();
+            assert_eq!(info.sample_rate, sr, "{name}");
+            assert_eq!(info.codec, "aac", "{name}");
+            let buf = decode_file(&path).unwrap();
+            let secs = buf.duration_seconds();
+            assert!((0.95..1.1).contains(&secs), "{name}: {secs}");
+            let mid = &buf.left[buf.left.len() / 4..buf.left.len() * 3 / 4];
+            let f = estimate_freq(mid, sr);
+            assert!((f - 440.0).abs() < 3.0, "{name}: {f}");
+        }
     }
 
     #[test]

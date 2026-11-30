@@ -13,7 +13,7 @@ Criterio del proyecto: solo se incorporan dependencias, modelos y sonidos cuya l
 | flate2 | Compresión de versiones | MIT / Apache-2.0 |
 | sha2, hex | Hash de medios | MIT / Apache-2.0 |
 | thiserror | Errores | MIT / Apache-2.0 |
-| Symphonia 0.5 | Decodificación de audio | MPL-2.0 |
+| Symphonia 0.5 (WAV, FLAC, MP3, OGG/Vorbis, AIFF, MP4/M4A con AAC) | Decodificación de audio, también la pista de audio de videos MP4 | MPL-2.0. **A revisar antes de vender:** el formato AAC ha estado cubierto por patentes; las de AAC-LC más antiguas ya vencieron, pero conviene confirmarlo para los países de venta |
 | cpal 0.15 | Salida de audio (WASAPI, ALSA, CoreAudio) | Apache-2.0 |
 | rubato 0.15 | Remuestreo | MIT |
 | signalsmith-stretch (Signalsmith Stretch) | Cambio de tempo y tono | MIT (requiere libclang al compilar) |
