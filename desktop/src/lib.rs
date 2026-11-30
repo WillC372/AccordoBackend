@@ -21,6 +21,9 @@ const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(15);
 
 type Shared = Arc<Mutex<Session>>;
 
+/// Banco SoundFont incluido (GeneralUser GS, ver docs/licencias.md).
+const SOUNDFONT: &str = "GeneralUser-GS.sf2";
+
 fn lock<'a>(state: &'a State<'_, Shared>) -> ApiResult<std::sync::MutexGuard<'a, Session>> {
     state.lock().map_err(|_| ApiError {
         code: "session.poisoned".into(),
@@ -343,7 +346,23 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
-            let shared: Shared = Arc::new(Mutex::new(Session::new(data_dir)));
+            let mut session = Session::new(data_dir);
+            // Banco de sonidos: junto a la aplicación instalada o, en
+            // desarrollo, la copia del repositorio.
+            let bundled = app
+                .path()
+                .resource_dir()
+                .ok()
+                .map(|d| d.join("soundfonts").join(SOUNDFONT));
+            let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../assets/soundfonts")
+                .join(SOUNDFONT);
+            session.set_soundfont(
+                bundled
+                    .filter(|p| p.exists())
+                    .or(Some(dev).filter(|p| p.exists())),
+            );
+            let shared: Shared = Arc::new(Mutex::new(session));
             app.manage(shared.clone());
             // Autoguardado en segundo plano: nunca bloquea la interfaz.
             std::thread::spawn(move || {

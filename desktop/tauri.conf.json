@@ -29,6 +29,9 @@
       "msi",
       "nsis"
     ],
+    "resources": {
+      "../assets/soundfonts/GeneralUser-GS.sf2": "soundfonts/GeneralUser-GS.sf2"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

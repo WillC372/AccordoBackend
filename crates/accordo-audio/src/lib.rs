@@ -12,6 +12,7 @@ pub mod mixer;
 pub mod peaks;
 pub mod recorder;
 pub mod resample;
+pub mod soundfont;
 pub mod stretch;
 pub mod synth;
 
@@ -21,6 +22,7 @@ pub use engine::{AudioEngine, TransportState};
 pub use mixer::{MixClip, MixGraph, MixTrack, db_to_gain};
 pub use peaks::{FRAMES_PER_PEAK, Peaks};
 pub use recorder::{Recorder, RecorderStatus};
+pub use soundfont::{MidiNote, SoundFontBank};
 pub use synth::{SynthNote, Timbre, midi_to_freq};
 
 use thiserror::Error;

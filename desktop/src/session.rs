@@ -227,6 +227,8 @@ pub struct Session {
     separator: Option<Arc<accordo_ai::separate::Separator>>,
     /// Grabación en curso y el instante (s) de la línea de tiempo donde empezó.
     recording: Option<(accordo_audio::Recorder, f64)>,
+    /// Sonido de las partes (banco SoundFont).
+    parts: PartRenderer,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -453,11 +455,28 @@ pub fn performed_notes(
     part: &accordo_domain::Part,
     rate: u32,
 ) -> Vec<SynthNote> {
+    performed_midi(project, part, rate)
+        .into_iter()
+        .map(|n| SynthNote {
+            start: n.start,
+            length: n.length,
+            freq: accordo_audio::midi_to_freq(n.key),
+            velocity: n.velocity as f32 / 127.0,
+        })
+        .collect()
+}
+
+/// Igual que [`performed_notes`], como notas MIDI (para el banco SoundFont).
+pub fn performed_midi(
+    project: &Project,
+    part: &accordo_domain::Part,
+    rate: u32,
+) -> Vec<accordo_audio::MidiNote> {
     use accordo_domain::Articulation as A;
     let mut ordered: Vec<&accordo_domain::NoteEvent> = part.notes.iter().collect();
     ordered.sort_by_key(|n| n.start);
     let mut current: Option<accordo_domain::Dynamic> = None;
-    let mut out: Vec<SynthNote> = ordered
+    let mut out: Vec<accordo_audio::MidiNote> = ordered
         .into_iter()
         .map(|n| {
             if n.dynamic.is_some() {
@@ -481,11 +500,11 @@ pub fn performed_notes(
             let end = project
                 .tempo
                 .tick_to_sample(accordo_domain::Tick(n.start.0 + ticks.round() as u64), rate);
-            SynthNote {
+            accordo_audio::MidiNote {
                 start,
                 length: end.saturating_sub(start).max(1),
-                freq: accordo_audio::midi_to_freq(n.pitch.midi()),
-                velocity: velocity.min(127) as f32 / 127.0,
+                key: n.pitch.midi(),
+                velocity: velocity.clamp(1, 127) as u8,
             }
         })
         .collect();
@@ -513,13 +532,87 @@ pub fn timbre_for(instrument_id: &str) -> Timbre {
     }
 }
 
+/// Renderiza las partes con el banco SoundFont, con caché por contenido:
+/// al editar una parte solo se vuelve a renderizar esa parte.
+pub struct PartRenderer {
+    path: Option<PathBuf>,
+    bank: Option<Arc<accordo_audio::SoundFontBank>>,
+    tried: bool,
+    cache: HashMap<u64, Arc<AudioBuffer>>,
+}
+
+impl PartRenderer {
+    pub fn new(path: Option<PathBuf>) -> Self {
+        Self {
+            path,
+            bank: None,
+            tried: false,
+            cache: HashMap::new(),
+        }
+    }
+
+    /// El banco se carga la primera vez que se necesita; si falta o no se
+    /// puede leer, las partes usan el sintetizador interno.
+    fn bank(&mut self) -> Option<Arc<accordo_audio::SoundFontBank>> {
+        if !self.tried {
+            self.tried = true;
+            self.bank = self
+                .path
+                .as_deref()
+                .and_then(|p| accordo_audio::SoundFontBank::load(p).ok())
+                .map(Arc::new);
+        }
+        self.bank.clone()
+    }
+
+    pub fn available(&mut self) -> bool {
+        self.bank().is_some()
+    }
+
+    fn render(
+        &mut self,
+        notes: &[accordo_audio::MidiNote],
+        program: u8,
+        percussion: bool,
+        rate: u32,
+    ) -> Option<Arc<AudioBuffer>> {
+        use std::hash::{Hash, Hasher};
+        let bank = self.bank()?;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (notes, program, percussion, rate).hash(&mut h);
+        let key = h.finish();
+        if let Some(b) = self.cache.get(&key) {
+            return Some(b.clone());
+        }
+        let buffer = Arc::new(bank.render(notes, program, percussion, rate).ok()?);
+        if self.cache.len() >= 64 {
+            self.cache.clear();
+        }
+        self.cache.insert(key, buffer.clone());
+        Some(buffer)
+    }
+}
+
 /// Construye el grafo de mezcla a la frecuencia del motor. Los clips cuyo
 /// medio falta se omiten (la interfaz ya avisa de los archivos faltantes).
+/// Las partes suenan con el sintetizador interno.
 pub fn build_graph(
     project: &Project,
     root: &Path,
     rate: u32,
     cache: &mut HashMap<(String, u32), Arc<AudioBuffer>>,
+) -> MixGraph {
+    build_graph_with(project, root, rate, cache, None)
+}
+
+/// Como [`build_graph`], con las partes renderizadas por `parts` (SoundFont)
+/// cuando está disponible.
+pub fn build_graph_with(
+    project: &Project,
+    root: &Path,
+    rate: u32,
+    cache: &mut HashMap<(String, u32), Arc<AudioBuffer>>,
+    mut parts: Option<&mut PartRenderer>,
 ) -> MixGraph {
     let ratio = rate as f64 / project.sample_rate as f64;
     let convert = |frames: u64| (frames as f64 * ratio).round() as u64;
@@ -563,8 +656,34 @@ pub fn build_graph(
         }
         let (notes, timbre) = match &t.part {
             Some(part) => {
-                let notes = performed_notes(project, part, rate);
-                (notes, timbre_for(&part.instrument_id))
+                let def = accordo_domain::instruments::instrument(&part.instrument_id);
+                let percussion = part
+                    .staves
+                    .first()
+                    .is_some_and(|s| s.clef.sign == accordo_domain::ClefSign::Percussion);
+                let rendered = parts.as_deref_mut().and_then(|r| {
+                    let midi = performed_midi(project, part, rate);
+                    if midi.is_empty() {
+                        return None;
+                    }
+                    r.render(&midi, def.map_or(0, |d| d.gm_program), percussion, rate)
+                });
+                match rendered {
+                    Some(buffer) => {
+                        clips.push(MixClip {
+                            length: buffer.frames() as u64,
+                            buffer,
+                            start: 0,
+                            offset: 0,
+                            gain: 1.0,
+                        });
+                        (Vec::new(), Timbre::Wind)
+                    }
+                    None => (
+                        performed_notes(project, part, rate),
+                        timbre_for(&part.instrument_id),
+                    ),
+                }
             }
             None => (Vec::new(), Timbre::Wind),
         };
@@ -595,6 +714,7 @@ impl Session {
             transcriber: None,
             separator: None,
             recording: None,
+            parts: PartRenderer::new(None),
         }
     }
 
@@ -1796,7 +1916,13 @@ impl Session {
             .as_ref()
             .ok_or_else(|| ApiError::new("session.no_project", "no project is open"))?;
         let rate = o.project.sample_rate;
-        let graph = build_graph(&o.project, o.pkg.root(), rate, &mut self.buffers);
+        let graph = build_graph_with(
+            &o.project,
+            o.pkg.root(),
+            rate,
+            &mut self.buffers,
+            Some(&mut self.parts),
+        );
         if graph.length() == 0 {
             return Err(ApiError::new("export.empty", "nothing to export"));
         }
@@ -1877,7 +2003,13 @@ impl Session {
             return;
         };
         let graph = match &self.open {
-            Some(o) => build_graph(&o.project, o.pkg.root(), rate, &mut self.buffers),
+            Some(o) => build_graph_with(
+                &o.project,
+                o.pkg.root(),
+                rate,
+                &mut self.buffers,
+                Some(&mut self.parts),
+            ),
             None => MixGraph {
                 sample_rate: rate,
                 tracks: Vec::new(),
@@ -1886,6 +2018,12 @@ impl Session {
         if let Some(engine) = &self.audio {
             engine.set_graph(graph);
         }
+    }
+
+    /// Banco SoundFont para el sonido de las partes (sin él se usa el sintetizador interno).
+    pub fn set_soundfont(&mut self, path: Option<PathBuf>) {
+        self.parts = PartRenderer::new(path);
+        self.sync_audio();
     }
 
     /// Empieza a grabar desde la entrada predeterminada en la posición del
@@ -2503,6 +2641,53 @@ mod tests {
         );
         assert_eq!(v.rights.len(), 5);
         assert_eq!(s.undo().unwrap().tracks.len(), 1);
+    }
+
+    #[test]
+    fn parts_play_with_the_soundfont_or_fall_back_to_the_synth() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Sonido").unwrap();
+        let v = s.add_instrument_track("woodwinds.flute").unwrap();
+        let track = v.tracks[0].id;
+        let note = accordo_domain::NoteEvent::new(
+            Tick(0),
+            Tick(1920),
+            SpelledPitch::new(Step::A, 0, 4).unwrap(),
+        )
+        .unwrap();
+        s.execute(Command::InsertNote { track, note }).unwrap();
+        let render = |s: &mut Session| {
+            let o = s.open.as_ref().unwrap();
+            build_graph_with(
+                &o.project,
+                o.pkg.root(),
+                48_000,
+                &mut HashMap::new(),
+                Some(&mut s.parts),
+            )
+        };
+        // Sin banco: la parte se sintetiza (notas, sin clips).
+        let g = render(&mut s);
+        assert_eq!(g.tracks[0].notes.len(), 1);
+        assert!(g.tracks[0].clips.is_empty());
+        // Con banco: la parte se renderiza a un clip con muestras reales.
+        let sf = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../assets/soundfonts/GeneralUser-GS.sf2");
+        s.set_soundfont(Some(sf));
+        assert!(s.parts.available());
+        let g = render(&mut s);
+        assert!(g.tracks[0].notes.is_empty());
+        assert_eq!(g.tracks[0].clips.len(), 1);
+        let out = g.render_all();
+        assert!(out.peak() > 0.02, "{}", out.peak());
+        // Exportar usa el mismo sonido.
+        let wav = dir.path().join("mezcla.wav");
+        let secs = s.export_wav(&wav).unwrap();
+        assert!(secs > 1.0 && secs < 4.0, "{secs}");
+        // Un banco que no existe vuelve al sintetizador.
+        s.set_soundfont(Some(dir.path().join("no-existe.sf2")));
+        assert!(!s.parts.available());
+        assert_eq!(render(&mut s).tracks[0].notes.len(), 1);
     }
 
     #[test]

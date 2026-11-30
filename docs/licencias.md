@@ -23,6 +23,8 @@ Criterio del proyecto: solo se incorporan dependencias, modelos y sonidos cuya l
 | roxmltree | Lectura de MusicXML | MIT / Apache-2.0 |
 | zip | Lectura de MusicXML comprimido (.mxl) | MIT |
 | hound | Escritura WAV (y pruebas) | Apache-2.0 |
+| rustysynth 1.3 | Reproducción de partes con el banco SoundFont | MIT |
+| **Banco GeneralUser GS 2.0.3** (S. Christian Collins), `assets/soundfonts/` | Sonido de los instrumentos (≈32 MB, archivo aparte junto a la aplicación) | Licencia propia que permite uso comercial y distribución con software. **Riesgo residual:** el autor no garantiza el origen del 100 % de las muestras (ver README de esa carpeta); decidir antes de vender |
 | tract-onnx 0.23 (Sonos) | Ejecución local de modelos ONNX en CPU, sin red | MIT / Apache-2.0 (sus 160 dependencias transitivas: MIT, Apache-2.0, BSD o equivalentes; ninguna copyleft) |
 | **Modelo Basic Pitch** (Spotify, ICASSP 2022), `crates/accordo-ai/models/basic-pitch/nmp.onnx` | Transcripción de audio a notas; va incluido en el binario (≈230 KB) | Apache-2.0 (código y pesos). Se incluyen `LICENSE` y `NOTICE`; el NOTICE debe acompañar a cada distribución. Origen y hash en el README de esa carpeta |
 | **Modelo Spleeter 4stems** (Deezer), `crates/accordo-ai/models/spleeter-4stems/` | Separación en voz, batería, bajo y otros; incluido en el binario (≈79 MB, pesos en float16) | MIT (© Deezer SA). Convertido a ONNX con `export.py` del mismo directorio; origen, hashes y verificación en su README |
