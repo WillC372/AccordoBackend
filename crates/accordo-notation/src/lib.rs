@@ -57,12 +57,6 @@ const NOTE_VALUES: [(u64, &str, u8, u64); 13] = [
     (30, "128", 0, 30),
 ];
 
-/// Descompone `len` tics que empiezan en `pos` (relativo al compás) en figuras.
-///
-/// - Notas: cada figura empieza alineada a su valor sin puntillo.
-/// - Silencios (convención de grabado): no cruzan un pulso salvo que empiecen
-///   en él, ocupen pulsos completos y estén alineados a su propia duración;
-///   puntillos solo en compases compuestos.
 /// Ventanas de tresillo de una capa en un compás (posiciones relativas al
 /// compás): dos pulsos con negras de tresillo, un pulso con corcheas de
 /// tresillo o medio pulso con semicorcheas de tresillo. Los compases
@@ -163,6 +157,12 @@ fn decompose_tuplets(
     out
 }
 
+/// Descompone `len` tics que empiezan en `pos` (relativo al compás) en figuras.
+///
+/// - Notas: cada figura empieza alineada a su valor sin puntillo.
+/// - Silencios (convención de grabado): no cruzan un pulso salvo que empiecen
+///   en él, ocupen pulsos completos y estén alineados a su propia duración;
+///   puntillos solo en compases compuestos.
 fn decompose(
     mut pos: u64,
     mut len: u64,
