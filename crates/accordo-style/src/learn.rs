@@ -89,7 +89,8 @@ pub const DRUM_BANDS: [(f32, f32, u8); 3] = [
 
 /// Ataques de batería clasificados en bombo, caja y platillo según cómo se
 /// reparte el aumento de energía entre bandas justo después de cada ataque
-/// (un golpe puede ser a la vez bombo y platillo).
+/// (un golpe puede ser a la vez bombo y platillo). Los bombos tapados por
+/// golpes más ruidosos se recuperan buscando ataques solo en los graves.
 pub fn drum_onsets(samples: &[f32], sample_rate: u32) -> [Vec<Onset>; 3] {
     const N: usize = 2048;
     let mut out: [Vec<Onset>; 3] = Default::default();
@@ -119,7 +120,8 @@ pub fn drum_onsets(samples: &[f32], sample_rate: u32) -> [Vec<Onset>; 3] {
         }
         e
     };
-    for (t, strength) in onsets(samples, sample_rate, 30.0, 16_000.0) {
+    let broad = onsets(samples, sample_rate, 30.0, 16_000.0);
+    for &(t, strength) in &broad {
         let at = (t * sample_rate as f64) as isize;
         let post = energy(at - (0.005 * sample_rate as f64) as isize);
         let pre = energy(at - N as isize - (0.01 * sample_rate as f64) as isize);
@@ -143,6 +145,17 @@ pub fn drum_onsets(samples: &[f32], sample_rate: u32) -> [Vec<Onset>; 3] {
             out[2].push((t, strength));
         }
     }
+    // En toda la banda, el flujo de una caja o un platillo (miles de
+    // frecuencias) puede tapar al de un bombo (unas pocas): los ataques graves
+    // se buscan también solos y se añaden los que no se detectaron (un
+    // ataque visto en toda la banda ya se clasificó: no se duplica).
+    let (lo, hi, _) = DRUM_BANDS[0];
+    for (t, strength) in onsets(samples, sample_rate, lo, hi) {
+        if strength >= 0.3 && !broad.iter().any(|(u, _)| (u - t).abs() < 0.05) {
+            out[0].push((t, strength));
+        }
+    }
+    out[0].sort_by(|a, b| a.0.total_cmp(&b.0));
     out
 }
 
@@ -522,5 +535,33 @@ mod tests {
         let g = [(0.0, 1.0, 43u8), (0.0, 1.0, 59), (0.0, 1.0, 62)];
         assert_eq!(chord_root(&g, 0.0, 1.0), Some((7, false)));
         assert_eq!(chord_root(&[], 0.0, 1.0), None);
+    }
+
+    #[test]
+    fn kicks_are_not_masked_by_noisy_snares() {
+        // Bombo suave (55 Hz) y caja de ruido blanco fuerte, alternados cada 0,4 s.
+        let sr = 44_100u32;
+        let mut x = vec![0.0f32; sr as usize * 8];
+        let mut seed = 9u32;
+        for k in 0..20 {
+            let t0 = k * sr as usize * 4 / 10;
+            for i in 0..(sr as usize / 4) {
+                let tt = i as f32 / sr as f32;
+                let v = if k % 2 == 0 {
+                    (std::f32::consts::TAU * 55.0 * tt).sin() * (-tt * 12.0).exp() * 0.3
+                } else {
+                    seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                    ((seed >> 16) as f32 / 32_768.0 - 1.0) * (-tt * 20.0).exp() * 0.8
+                };
+                x[t0 + i] += v;
+            }
+        }
+        let d = drum_onsets(&x, sr);
+        assert!(d[0].len() >= 9, "bombos: {}", d[0].len());
+        // Los bombos recuperados caen donde suenan (cada 0,8 s), no en la caja.
+        for (t, _) in &d[0] {
+            let phase = (t / 0.8).fract();
+            assert!(!(0.3..0.7).contains(&phase), "{t}");
+        }
     }
 }
