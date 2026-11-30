@@ -349,7 +349,7 @@ fn fit_range(midi: i32, low: u8, high: u8) -> Option<u8> {
 }
 
 /// Inversión cerrada (dentro de una octava) cuyo centro está más cerca de `target`.
-fn closest_voicing(tones: &[u8; 3], target: f64, low: u8, high: u8) -> [u8; 3] {
+pub fn closest_voicing(tones: &[u8; 3], target: f64, low: u8, high: u8) -> [u8; 3] {
     let mut best: Option<([u8; 3], f64)> = None;
     for inv in 0..3 {
         for oct in 2..7 {

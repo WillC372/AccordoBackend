@@ -110,6 +110,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "accordo-style"
+version = "0.1.0"
+dependencies = [
+ "accordo-analysis",
+ "accordo-domain",
+ "rustfft",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

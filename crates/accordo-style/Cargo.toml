@@ -1,0 +1,19 @@
+[package]
+name = "accordo-style"
+description = "Ritmos de ACCORDO: plantillas de acompañamiento, cambio y mezcla de ritmos, y aprendizaje de patrones desde audio."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+accordo-domain.workspace = true
+accordo-analysis.workspace = true
+rustfft = "6"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
