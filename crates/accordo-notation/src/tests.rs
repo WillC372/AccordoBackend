@@ -475,3 +475,28 @@ fn duplets_and_quadruplets_in_compound_meter() {
     p.meter.set(0, TimeSignature::new(6, 8).unwrap());
     assert!(!render_track(&p, &t).unwrap().mei.contains("<tuplet"));
 }
+
+#[test]
+fn drums_are_written_in_drum_staff_positions() {
+    // Bombo (36), caja (38) y platillo cerrado (42) a la vez.
+    let (p, t) = project_with(
+        "percussion.drums",
+        vec![
+            note(0, 480, Step::C, 0, 2),
+            note(0, 480, Step::D, 0, 2),
+            note(0, 480, Step::F, 1, 2),
+        ],
+    );
+    let m1 = measure(&render_track(&p, &t).unwrap().mei, 1).to_owned();
+    assert!(m1.contains(r#"pname="f" oct="4""#), "{m1}");
+    assert!(m1.contains(r#"pname="c" oct="5""#), "{m1}");
+    assert!(
+        m1.contains(r#"pname="g" oct="5""#) && m1.contains(r#"head.shape="x""#),
+        "{m1}"
+    );
+    assert!(!m1.contains("oct=\"2\""), "{m1}");
+    let xml = musicxml::export_project(&p).unwrap();
+    assert!(xml.contains("<midi-unpitched>37</midi-unpitched>"), "{xml}");
+    assert!(xml.contains("<notehead>x</notehead>"));
+    assert!(xml.contains("<display-step>F</display-step><display-octave>4</display-octave>"));
+}

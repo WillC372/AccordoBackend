@@ -121,12 +121,42 @@ pub fn export_project(project: &Project) -> Option<String> {
         } else {
             (i % 15) + 1 + usize::from(i % 15 >= 9)
         };
-        let _ = write!(
-            x,
-            r#"<score-part id="P{id}"><part-name>{}</part-name><score-instrument id="P{id}-I1"><instrument-name>{}</instrument-name></score-instrument><midi-instrument id="P{id}-I1"><midi-channel>{channel}</midi-channel><midi-program>{program}</midi-program></midi-instrument></score-part>"#,
-            xml_escape(&track.name),
-            xml_escape(layout.def.map_or(track.name.as_str(), |d| d.name_es)),
-        );
+        // Partes de percusión: un instrumento por sonido General MIDI.
+        let mut drum_keys: Vec<u8> = if layout.is_percussion_staff(0) {
+            layout.part.notes.iter().map(|n| n.pitch.midi()).collect()
+        } else {
+            Vec::new()
+        };
+        drum_keys.sort_unstable();
+        drum_keys.dedup();
+        if drum_keys.is_empty() {
+            let _ = write!(
+                x,
+                r#"<score-part id="P{id}"><part-name>{}</part-name><score-instrument id="P{id}-I1"><instrument-name>{}</instrument-name></score-instrument><midi-instrument id="P{id}-I1"><midi-channel>{channel}</midi-channel><midi-program>{program}</midi-program></midi-instrument></score-part>"#,
+                xml_escape(&track.name),
+                xml_escape(layout.def.map_or(track.name.as_str(), |d| d.name_es)),
+            );
+        } else {
+            let _ = write!(
+                x,
+                r#"<score-part id="P{id}"><part-name>{}</part-name>"#,
+                xml_escape(&track.name)
+            );
+            for k in &drum_keys {
+                let _ = write!(
+                    x,
+                    r#"<score-instrument id="P{id}-I{k}"><instrument-name>GM {k}</instrument-name></score-instrument>"#
+                );
+            }
+            for k in &drum_keys {
+                let _ = write!(
+                    x,
+                    r#"<midi-instrument id="P{id}-I{k}"><midi-channel>10</midi-channel><midi-unpitched>{}</midi-unpitched></midi-instrument>"#,
+                    k + 1
+                );
+            }
+            x.push_str("</score-part>");
+        }
     }
     x.push_str("</part-list>");
 
@@ -283,11 +313,14 @@ pub fn export_project(project: &Project) -> Option<String> {
                                 write_event(
                                     &mut x,
                                     e,
-                                    voice,
-                                    s + 1,
-                                    layout.is_percussion_staff(s),
-                                    &slur_numbers,
-                                    tuplet,
+                                    &EventCtx {
+                                        voice,
+                                        staff: s + 1,
+                                        unpitched: layout.is_percussion_staff(s),
+                                        slur_numbers: &slur_numbers,
+                                        tuplet,
+                                        part_id: i + 1,
+                                    },
                                 );
                             }
                         }
@@ -316,16 +349,26 @@ pub fn export_project(project: &Project) -> Option<String> {
     Some(x)
 }
 
-fn write_event(
-    x: &mut String,
-    e: &LaidEvent,
+/// Contexto de una figura dentro de la parte.
+struct EventCtx<'a> {
     voice: usize,
     staff: usize,
     unpitched: bool,
-    slur_numbers: &std::collections::HashMap<uuid::Uuid, u8>,
-    // Valoración especial: (proporción, empieza aquí, termina aquí).
+    slur_numbers: &'a std::collections::HashMap<uuid::Uuid, u8>,
+    /// Valoración especial: (proporción, empieza aquí, termina aquí).
     tuplet: Option<(super::TupletRef, bool, bool)>,
-) {
+    part_id: usize,
+}
+
+fn write_event(x: &mut String, e: &LaidEvent, ctx: &EventCtx) {
+    let EventCtx {
+        voice,
+        staff,
+        unpitched,
+        slur_numbers,
+        tuplet,
+        part_id,
+    } = *ctx;
     let dots = "<dot/>".repeat(e.dots as usize);
     let time_mod = match tuplet {
         Some((t, ..)) => format!(
@@ -396,6 +439,9 @@ fn write_event(
         if start {
             x.push_str(r#"<tie type="start"/>"#);
         }
+        if let Some((key, _)) = n.drum {
+            let _ = write!(x, r#"<instrument id="P{part_id}-I{key}"/>"#);
+        }
         let _ = write!(
             x,
             "<voice>{voice}</voice><type>{}</type>{dots}",
@@ -405,6 +451,9 @@ fn write_event(
             let _ = write!(x, "<accidental>{}</accidental>", accidental_name(a));
         }
         x.push_str(time_mod);
+        if n.drum.is_some_and(|d| d.1) {
+            x.push_str("<notehead>x</notehead>");
+        }
         let _ = write!(x, "<staff>{staff}</staff>");
         if i == 0 {
             if let Some(b) = e.beam {

@@ -188,7 +188,22 @@ pub fn import_musicxml(bytes: &[u8]) -> Result<ImportedScore, InteropError> {
 
     // Lista de partes: nombre y programa MIDI.
     let mut names: HashMap<&str, (String, Option<u8>)> = HashMap::new();
+    // Instrumento de percusión → sonido General MIDI (midi-unpitched − 1).
+    let mut drum_keys: HashMap<&str, u8> = HashMap::new();
     if let Some(list) = child(root, "part-list") {
+        for mi in list
+            .descendants()
+            .filter(|c| c.has_tag_name("midi-instrument"))
+        {
+            let key = mi
+                .children()
+                .find(|c| c.has_tag_name("midi-unpitched"))
+                .and_then(|d| d.text())
+                .and_then(|t| t.trim().parse::<u8>().ok());
+            if let (Some(id), Some(k)) = (mi.attribute("id"), key) {
+                drum_keys.insert(id, k.saturating_sub(1).min(127));
+            }
+        }
         for sp in list.children().filter(|c| c.has_tag_name("score-part")) {
             let id = sp.attribute("id").unwrap_or_default();
             let name = text(sp, "part-name").unwrap_or_default().to_owned();
@@ -369,12 +384,28 @@ pub fn import_musicxml(bytes: &[u8]) -> Result<ImportedScore, InteropError> {
                                 _ => None,
                             }
                         } else if let Some(u) = child(el, "unpitched") {
-                            match (
-                                text(u, "display-step").and_then(parse_step),
-                                num::<i8>(u, "display-octave"),
-                            ) {
-                                (Some(s), Some(o)) => SpelledPitch::new(s, 0, o).ok(),
-                                _ => None,
+                            let sound = el
+                                .children()
+                                .find(|c| c.has_tag_name("instrument"))
+                                .and_then(|c| c.attribute("id"))
+                                .and_then(|id| drum_keys.get(id));
+                            if let Some(&key) = sound {
+                                Some(SpelledPitch::spell_midi(
+                                    key,
+                                    accordo_domain::KeySignature::new(
+                                        0,
+                                        accordo_domain::Mode::Major,
+                                    )
+                                    .expect("Do mayor"),
+                                ))
+                            } else {
+                                match (
+                                    text(u, "display-step").and_then(parse_step),
+                                    num::<i8>(u, "display-octave"),
+                                ) {
+                                    (Some(s), Some(o)) => SpelledPitch::new(s, 0, o).ok(),
+                                    _ => None,
+                                }
                             }
                         } else {
                             None

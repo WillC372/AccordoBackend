@@ -400,6 +400,32 @@ pub struct LaidNote {
     pub accidental: Accidental,
     pub tie: Option<TieRole>,
     pub out_of_range: bool,
+    /// En pentagramas de percusión: sonido General MIDI y cabeza en «x».
+    pub drum: Option<(u8, bool)>,
+}
+
+/// Posición escrita de un sonido de percusión General MIDI en el pentagrama
+/// de batería (convención habitual: bombo en el primer espacio, caja en el
+/// tercero, platillos con cabeza en «x» por encima del pentagrama).
+pub fn drum_display(key: u8) -> (SpelledPitch, bool) {
+    use accordo_domain::Step::*;
+    let (step, octave, x) = match key {
+        35 | 36 => (F, 4, false),
+        37..=40 => (C, 5, key == 37 || key == 39),
+        41 | 43 => (A, 4, false),
+        45 | 47 => (D, 5, false),
+        48 | 50 => (E, 5, false),
+        42 | 46 => (G, 5, true),
+        44 => (D, 4, true),
+        49 | 52 | 55 | 57 => (A, 5, true),
+        51 | 53 | 59 => (F, 5, true),
+        54 | 56 | 69 | 70 | 73 | 74 | 75 | 76 | 77 => (B, 4, true),
+        _ => (B, 4, false),
+    };
+    (
+        SpelledPitch::new(step, 0, octave).expect("posición válida"),
+        x,
+    )
 }
 
 /// Sílaba de una estrofa.
@@ -528,7 +554,11 @@ pub fn layout_track<'a>(project: &Project, track: &'a Track) -> Option<Layout<'a
         let iv = written_iv(key);
 
         let mut laid_staves = Vec::with_capacity(staff_count);
-        for layers in &staves {
+        for (si, layers) in staves.iter().enumerate() {
+            let percussion = part
+                .staves
+                .get(si)
+                .is_some_and(|st| st.clef.sign == ClefSign::Percussion);
             let mut laid_layers = Vec::new();
             for (li, layer) in layers.iter().enumerate() {
                 let in_measure: Vec<&Group> = layer
@@ -580,6 +610,20 @@ pub fn layout_track<'a>(project: &Project, track: &'a Track) -> Option<Layout<'a
                         };
                         let mut notes = Vec::with_capacity(g.notes.len());
                         for note in &g.notes {
+                            if percussion {
+                                let key = note.pitch.midi();
+                                let (written, x) = drum_display(key);
+                                notes.push(LaidNote {
+                                    id: note.id,
+                                    offset,
+                                    written,
+                                    accidental: Accidental::Implied(0),
+                                    tie,
+                                    out_of_range: false,
+                                    drum: Some((key, x)),
+                                });
+                                continue;
+                            }
                             let written = note.pitch.transpose(iv).unwrap_or_else(|_| {
                                 let midi = (note.pitch.midi() as i32
                                     - part.transposition.semitones as i32)
@@ -606,6 +650,7 @@ pub fn layout_track<'a>(project: &Project, track: &'a Track) -> Option<Layout<'a
                                 accidental,
                                 tie,
                                 out_of_range: def.is_some_and(|d| !d.in_range(note.pitch.midi())),
+                                drum: None,
                             });
                         }
                         // Marcas de la nota solo en su primer fragmento.
@@ -851,9 +896,16 @@ pub fn render_track(project: &Project, track: &Track) -> Option<ScoreRender> {
         };
         let _ = write!(
             mei,
-            r#"<staffDef n="{}" lines="{}" clef.shape="{shape}" clef.line="{line}"{dis} keysig="{keysig}"{lbl}/>"#,
+            r#"<staffDef n="{}" lines="{}" clef.shape="{shape}"{}{dis} keysig="{keysig}"{lbl}/>"#,
             s + 1,
             staff.lines.max(1),
+            // Verovio coloca las notas de percusión como en clave de sol solo
+            // si la clave de percusión no lleva línea.
+            if shape == "perc" {
+                String::new()
+            } else {
+                format!(r#" clef.line="{line}""#)
+            },
         );
     }
     mei.push_str("</staffGrp></scoreDef><section>");
@@ -1023,7 +1075,7 @@ fn write_mei_event(mei: &mut String, e: &LaidEvent) {
         };
         let _ = write!(
             mei,
-            r#"<note xml:id="n{}_{}" pname="{}" oct="{}"{}{}{}{}{close}"#,
+            r#"<note xml:id="n{}_{}" pname="{}" oct="{}"{}{}{}{}{}{close}"#,
             n.id.simple(),
             n.offset,
             pname(n.written.step),
@@ -1039,6 +1091,11 @@ fn write_mei_event(mei: &mut String, e: &LaidEvent) {
                 format!(r#" color="{OUT_OF_RANGE_COLOR}""#)
             } else {
                 String::new()
+            },
+            if n.drum.is_some_and(|d| d.1) {
+                r#" head.shape="x""#
+            } else {
+                ""
             },
         );
     }
