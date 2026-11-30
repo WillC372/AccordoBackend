@@ -107,12 +107,13 @@ pub fn decode_file(path: impl AsRef<Path>) -> Result<AudioBuffer, AudioError> {
         .make(&track.codec_params, &DecoderOptions::default())
         .map_err(|e| AudioError::Unsupported(e.to_string()))?;
 
-    let max_frames = MAX_SECONDS as usize * sample_rate as usize;
+    let mut max_frames = MAX_SECONDS as usize * sample_rate as usize;
     let mut out = AudioBuffer {
         sample_rate,
         left: Vec::new(),
         right: Vec::new(),
     };
+    let mut rate_checked = false;
     let mut scratch: Option<SampleBuffer<f32>> = None;
     loop {
         let packet = match format.next_packet() {
@@ -130,6 +131,17 @@ pub fn decode_file(path: impl AsRef<Path>) -> Result<AudioBuffer, AudioError> {
             Err(e) => return Err(AudioError::Unsupported(e.to_string())),
         };
         let spec = *decoded.spec();
+        // La frecuencia real es la que entrega el decodificador: en HE-AAC el
+        // contenedor declara la de la reconstrucción SBR (p. ej. 44,1 kHz),
+        // pero se decodifica la parte básica a la mitad (22,05 kHz). Usar la
+        // del contenedor daría audio al doble de velocidad y una octava arriba.
+        if !rate_checked {
+            rate_checked = true;
+            if spec.rate > 0 && spec.rate != out.sample_rate {
+                out.sample_rate = spec.rate;
+                max_frames = MAX_SECONDS as usize * spec.rate as usize;
+            }
+        }
         let channels = spec.channels.count();
         if channels == 0 {
             continue;
@@ -147,7 +159,7 @@ pub fn decode_file(path: impl AsRef<Path>) -> Result<AudioBuffer, AudioError> {
         }
         if out.left.len() > max_frames {
             return Err(AudioError::TooLong {
-                seconds: out.left.len() as f64 / sample_rate as f64,
+                seconds: out.left.len() as f64 / out.sample_rate as f64,
                 limit: MAX_SECONDS,
             });
         }
@@ -269,5 +281,25 @@ mod tests {
         assert_eq!((l, r), (1.0, 0.0), "el LFE se descarta");
         let (l, r) = downmix(&[0.0, 0.0, 1.0]);
         assert!((l - r).abs() < 1e-6 && (l - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-3);
+    }
+}
+
+#[cfg(test)]
+mod he_aac_check {
+    /// Comprobación manual con un archivo HE-AAC real (no se incluye en el
+    /// repositorio): `HE_AAC=archivo.m4a cargo test -p accordo-audio he_aac -- --ignored`.
+    #[test]
+    #[ignore]
+    fn he_aac_keeps_its_real_duration() {
+        let path = std::env::var("HE_AAC").unwrap();
+        let info = super::probe_file(&path).unwrap();
+        let buf = super::decode_file(&path).unwrap();
+        let container = info.frames.unwrap() as f64 / info.sample_rate as f64;
+        println!(
+            "contenedor {container:.1} s; decodificado {:.1} s a {} Hz",
+            buf.duration_seconds(),
+            buf.sample_rate
+        );
+        assert!((buf.duration_seconds() - container).abs() < 0.5);
     }
 }

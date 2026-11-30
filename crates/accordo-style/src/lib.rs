@@ -6,11 +6,14 @@
 //! referencia ([`learn`]). ACCORDO no trae patrones de géneros inventados.
 
 pub mod arrange;
+pub mod autolearn;
+pub mod beats;
 mod convert;
 pub mod drafts;
 pub mod genres;
 pub mod identify;
 pub mod learn;
+pub mod melodic;
 mod pattern;
 
 pub use convert::{Conversion, ConvertOptions, Quantize, Section, convert, is_compound};

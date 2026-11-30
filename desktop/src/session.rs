@@ -460,6 +460,7 @@ pub struct IdentifyJob {
     source: String,
     trimmed: bool,
     separator: Arc<accordo_ai::separate::Separator>,
+    transcriber: Arc<accordo_ai::transcribe::Transcriber>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -468,6 +469,12 @@ pub struct IdentifyResult {
     #[serde(flatten)]
     pub identification: accordo_style::identify::Identification,
     pub source: String,
+    /// Tonalidad con su explicación (si hubo notas suficientes).
+    pub key: Option<accordo_analysis::key::KeyReport>,
+    /// Rasgos de la melodía medidos (si hubo notas suficientes).
+    pub melody: Option<accordo_analysis::melody::MelodyFeatures>,
+    /// De dónde se tomó la melodía («voz» o «instrumentos»).
+    pub melody_source: Option<String>,
 }
 
 impl IdentifyJob {
@@ -502,7 +509,66 @@ impl IdentifyJob {
             harmony: &harmony,
             seconds,
         };
-        let mut identification = accordo_style::identify::identify(&layers, &self.patterns);
+        // Notas de voz, bajo y resto para la tonalidad y la melodía.
+        let stem = |name: &str| stems.iter().find(|s| s.name == name).map(|s| &s.audio);
+        let notes =
+            |name: &str, lo: u8, hi: u8| -> ApiResult<Vec<accordo_analysis::melody::Note>> {
+                let Some(b) = stem(name) else {
+                    return Ok(Vec::new());
+                };
+                let o = accordo_ai::transcribe::Options {
+                    min_midi: lo,
+                    max_midi: hi,
+                    min_amplitude: 0.3,
+                    ..Default::default()
+                };
+                Ok(self
+                    .transcriber
+                    .transcribe(b, &o, &mut |_| true)?
+                    .into_iter()
+                    .map(|n| (n.start_seconds, n.end_seconds, n.midi, n.amplitude))
+                    .collect())
+            };
+        let vocals_n = notes("vocals", 40, 96)?;
+        let other_n = notes("other", 40, 100)?;
+        let bass_n = notes("bass", 28, 67)?;
+        let (vm, bm, om) = (mono("vocals"), mono("bass"), mono("other"));
+        let harmonic: Vec<f32> = vm
+            .iter()
+            .zip(&bm)
+            .zip(&om)
+            .map(|((v, b), o)| v + b + o)
+            .collect();
+        let cents = accordo_analysis::tuning_cents(&harmonic, sr);
+        let chroma = accordo_analysis::audio_profile_tuned(&harmonic, sr, cents);
+        let mut profile = [0.0f64; 12];
+        for &(st, e, m, a) in vocals_n.iter().chain(&other_n).chain(&bass_n) {
+            profile[(m % 12) as usize] += (e - st) * a as f64;
+        }
+        let bass_t: Vec<(f64, f64, u8)> = bass_n.iter().map(|n| (n.0, n.1, n.2)).collect();
+        let key = accordo_analysis::key::key_report(
+            &chroma,
+            cents,
+            (profile.iter().sum::<f64>() > 0.0).then_some(&profile),
+            accordo_analysis::key::final_bass_pc(&bass_t, 10.0),
+        );
+        // La melodía es la voz si se oye; si no, el instrumento líder.
+        let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt();
+        let voice = rms(&vm) > 0.03;
+        let (mel, acc) = if voice {
+            (&vocals_n, &other_n)
+        } else {
+            (&other_n, &vocals_n)
+        };
+        let melody = accordo_analysis::melody::melody_features(mel, acc);
+        let mut identification = accordo_style::identify::identify_with(
+            &layers,
+            &self.patterns,
+            &accordo_style::identify::Melodic {
+                key: key.as_ref().map(|k| &k.key),
+                melody: melody.as_ref(),
+            },
+        );
         if self.trimmed {
             identification.summary.insert(
                 1,
@@ -515,6 +581,11 @@ impl IdentifyJob {
         Ok(IdentifyResult {
             identification,
             source: self.source.clone(),
+            melody_source: melody
+                .as_ref()
+                .map(|_| if voice { "voz" } else { "instrumentos" }.to_owned()),
+            key,
+            melody,
         })
     }
 }
@@ -1916,12 +1987,21 @@ impl Session {
                 s
             }
         };
+        let transcriber = match &self.transcriber {
+            Some(t) => t.clone(),
+            None => {
+                let t = Arc::new(accordo_ai::transcribe::Transcriber::new()?);
+                self.transcriber = Some(t.clone());
+                t
+            }
+        };
         Ok(IdentifyJob {
             audio,
             patterns,
             source: asset.original_name,
             trimmed,
             separator,
+            transcriber,
         })
     }
 

@@ -58,8 +58,12 @@ pub fn onsets(samples: &[f32], sample_rate: u32, lo: f32, hi: f32) -> Vec<Onset>
     if max <= 0.0 {
         return Vec::new();
     }
-    // Umbral adaptativo: media local + margen; picos separados ≥ 50 ms.
+    // Umbral adaptativo: media local + margen relativo al máximo de los
+    // ±1,5 s cercanos (no al de toda la grabación: un golpe muy fuerte no
+    // debe borrar los rasgueos suaves de otra parte); picos separados ≥ 50 ms.
     let half = 8;
+    let wide = (1.5 * sample_rate as f64 / HOP as f64) as usize;
+    let local_max = sliding_max(&flux, wide);
     let min_gap = (0.05 * sample_rate as f64 / HOP as f64) as usize;
     let mut out: Vec<Onset> = Vec::new();
     let mut last: Option<usize> = None;
@@ -67,14 +71,17 @@ pub fn onsets(samples: &[f32], sample_rate: u32, lo: f32, hi: f32) -> Vec<Onset>
         let (a, b) = (i.saturating_sub(half), (i + half).min(flux.len()));
         let mean = flux[a..b].iter().sum::<f32>() / (b - a) as f32;
         let v = flux[i];
-        if v > flux[i - 1] && v >= flux[i + 1] && v > mean * 1.4 + 0.08 * max {
+        // Sin un mínimo absoluto, el ruido de un pasaje casi en silencio
+        // contaría como ataques.
+        let floor = 0.08 * local_max[i].max(0.1 * max);
+        if v > flux[i - 1] && v >= flux[i + 1] && v > mean * 1.4 + floor {
             if last.is_some_and(|l| i - l < min_gap) {
                 continue;
             }
             last = Some(i);
             // El ataque está en el centro del cambio entre ventanas.
             let t = (i * HOP + N / 2) as f64 / sample_rate as f64;
-            out.push((t, (v / max).min(1.0)));
+            out.push((t, (v / local_max[i].max(0.1 * max)).min(1.0)));
         }
     }
     out
@@ -86,6 +93,30 @@ pub const DRUM_BANDS: [(f32, f32, u8); 3] = [
     (150.0, 5000.0, 38),
     (5000.0, 16000.0, 42),
 ];
+
+/// Máximo de `x` en la ventana `[i − w, i + w]` para cada `i` (cola
+/// monótona, lineal).
+fn sliding_max(x: &[f32], w: usize) -> Vec<f32> {
+    let n = x.len();
+    let mut out = vec![0.0f32; n];
+    let mut q: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    let mut next = 0;
+    for (i, o) in out.iter_mut().enumerate() {
+        let hi = (i + w).min(n.saturating_sub(1));
+        while next <= hi && next < n {
+            while q.back().is_some_and(|&b| x[b] <= x[next]) {
+                q.pop_back();
+            }
+            q.push_back(next);
+            next += 1;
+        }
+        while q.front().is_some_and(|&f| f + w < i) {
+            q.pop_front();
+        }
+        *o = q.front().map_or(0.0, |&f| x[f]);
+    }
+    out
+}
 
 /// Ataques de batería clasificados en bombo, caja y platillo según cómo se
 /// reparte el aumento de energía entre bandas justo después de cada ataque
@@ -563,5 +594,34 @@ mod tests {
             let phase = (t / 0.8).fract();
             assert!(!(0.3..0.7).contains(&phase), "{t}");
         }
+    }
+
+    #[test]
+    fn soft_strums_far_from_a_loud_hit_are_detected() {
+        // Un golpe muy fuerte al principio y, 5 s después, rasgueos 20 veces
+        // más suaves cada 0,25 s.
+        let sr = 44_100u32;
+        let mut x = vec![0.0f32; sr as usize * 12];
+        let burst = |x: &mut Vec<f32>, t: f64, amp: f32| {
+            let i0 = (t * sr as f64) as usize;
+            for i in 0..2000 {
+                let tt = i as f32 / sr as f32;
+                x[i0 + i] += amp * (std::f32::consts::TAU * 330.0 * tt).sin() * (-tt * 30.0).exp();
+            }
+        };
+        burst(&mut x, 0.5, 1.0);
+        let mut t = 5.0;
+        let mut n = 0;
+        while t < 11.0 {
+            burst(&mut x, t, 0.05);
+            t += 0.25;
+            n += 1;
+        }
+        let o = onsets(&x, sr, 100.0, 8000.0);
+        let soft = o.iter().filter(|(t, _)| *t > 4.9).count();
+        assert!(soft as f64 >= 0.9 * n as f64, "{soft} de {n}");
+        assert!(
+            sliding_max(&[1.0, 3.0, 2.0, 0.0, 0.0, 5.0], 1) == vec![3.0, 3.0, 3.0, 2.0, 5.0, 5.0]
+        );
     }
 }

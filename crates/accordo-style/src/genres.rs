@@ -25,6 +25,31 @@ pub enum GenreFamily {
     Fusion,
 }
 
+/// Rasgo melódico que la descripción de la persona usuaria atribuye a un
+/// ritmo (se comprueba en la melodía transcrita al identificar).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MelodicTrait {
+    /// «escala pentatónica».
+    Pentatonic,
+    /// «escala diatónica (mayor o menor)».
+    Diatonic,
+    /// «ámbito acotado de una octava».
+    NarrowRange,
+    /// «intervalo predominante de unísono y segunda mayor».
+    StepsAndUnisons,
+    /// «contorno ondulado».
+    Undulating,
+    /// «línea melódica … descendente».
+    Descending,
+    /// «terceras paralelas».
+    ParallelThirds,
+    /// «ostinatos de guitarra».
+    Ostinato,
+    /// «tonalidad menor».
+    MinorKey,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Genre {
@@ -43,6 +68,8 @@ pub struct Genre {
     pub description: &'static str,
     /// Datos inferidos (no dichos literalmente) y por qué.
     pub inferred: Option<&'static str>,
+    /// Rasgos melódicos que menciona la descripción.
+    pub melodic: &'static [MelodicTrait],
 }
 
 /// Instrumentos líder y base de cada familia, según la tabla de la persona usuaria.
@@ -106,6 +133,7 @@ pub const GENRES: &[Genre] = &[
         base: &["strings.guitar", "traditional.tiple", "andean.bombo"],
         description: "Combina un compás de 6/8 con una base rítmica sincopada que fusiona el bambuco andino con influencias del albazo ecuatoriano y el currulao; destaca por el uso de cuerdas (guitarras, requintos, charangos), vientos andinos y una cadencia alegre muy bailable. El tiple está muy presente en el bambuco sureño nariñense.",
         inferred: None,
+        melodic: &[],
     },
     Genre {
         id: "sanjuanito",
@@ -117,6 +145,7 @@ pub const GENRES: &[Genre] = &[
         base: &["strings.guitar", "andean.bombo"],
         description: "Tiene un compás binario (2/4) ágil y festivo, melodías construidas sobre escalas pentatónicas andinas y un acento marcado que invita al zapateo continuo en grupo o pareja. Vientos andinos fundamentales; el bombo da el golpe profundo.",
         inferred: None,
+        melodic: &[MelodicTrait::Pentatonic],
     },
     Genre {
         id: "pasacalle",
@@ -133,6 +162,7 @@ pub const GENRES: &[Genre] = &[
         ],
         description: "Posee un compás binario (2/4) de marcha viva y paso firme (heredado del pasodoble español), acompañado de bandas de pueblo, guitarras o requintos, con letras que suelen exaltar el orgullo regional. Bombo, redoblante y platillos marcan el paso de marcha.",
         inferred: None,
+        melodic: &[],
     },
     Genre {
         id: "albazo",
@@ -143,7 +173,10 @@ pub const GENRES: &[Genre] = &[
         lead: &["andean.requinto"],
         base: &["strings.guitar"],
         description: "Presenta un compás compuesto de 6/8 con acentos vivos y alegres, protagonismo del requinto y la guitarra, y una estructura pensada originalmente para animar las fiestas al amanecer (alboradas).",
-        inferred: None,
+        inferred: Some(
+            "La tonalidad menor sale de tu descripción del capishca («comparte el compás de 6/8 y la tonalidad menor con el albazo»).",
+        ),
+        melodic: &[MelodicTrait::MinorKey],
     },
     Genre {
         id: "capishca",
@@ -155,6 +188,7 @@ pub const GENRES: &[Genre] = &[
         base: &["strings.guitar"],
         description: "Comparte el compás de 6/8 y la tonalidad menor con el albazo, pero se distingue por un ritmo más picado y saltado que exige pasos rápidos, giros y zapateo picaresco en pareja suelta.",
         inferred: None,
+        melodic: &[MelodicTrait::MinorKey],
     },
     Genre {
         id: "currulao",
@@ -171,6 +205,7 @@ pub const GENRES: &[Genre] = &[
         ],
         description: "Mantiene un compás binario compuesto (6/8) intenso e hipnótico donde dialogan la marimba de chonta y los tambores con voces solistas y coros, traduciéndose en una danza de cortejo con pañuelos y zapateo.",
         inferred: None,
+        melodic: &[],
     },
     Genre {
         id: "cumbia_caucana",
@@ -186,6 +221,7 @@ pub const GENRES: &[Genre] = &[
         ],
         description: "Mantiene el pulso binario bailable de la cumbia (2/4 o 4/4) con un tempo ágil, pero suaviza la percusión folclórica del Caribe para darle protagonismo a las melodías sentimentales de la región andina del sur. Teclados y sintetizadores (punteos y vientos), guitarra eléctrica limpia o con delay, bajo eléctrico con golpe grave continuo; batería con el plato abierto en el contratiempo, güira, congas y timbales.",
         inferred: None,
+        melodic: &[],
     },
     Genre {
         id: "merengue",
@@ -206,6 +242,7 @@ pub const GENRES: &[Genre] = &[
         ],
         description: "Destaca por su compás rápido de 2/4 marcado por el golpe constante de la tambora y el raspado de la güira, acompañado de secciones de metales (trompetas y saxofones) y un paso básico lateral de gran energía. Acordeón en el merengue típico; metales, piano y bajo en el de orquesta.",
         inferred: None,
+        melodic: &[],
     },
     Genre {
         id: "chicha",
@@ -217,6 +254,12 @@ pub const GENRES: &[Genre] = &[
         base: &["strings.electric_bass", "percussion.drum_machine"],
         description: "Se construye sobre escala pentatónica (mayor o menor), heredada del huayno andino. Su línea melódica es más «quejumbrosa» y descendente, y se apoya en terceras paralelas y ostinatos de guitarra que imitan el diálogo arpa-guitarra del huayno. Guitarra eléctrica con efectos (delay, reverb o wah-wah) que imita los fraseos andinos; sintetizadores y teclados muy marcados.",
         inferred: None,
+        melodic: &[
+            MelodicTrait::Pentatonic,
+            MelodicTrait::Descending,
+            MelodicTrait::ParallelThirds,
+            MelodicTrait::Ostinato,
+        ],
     },
     Genre {
         id: "tonada",
@@ -230,6 +273,12 @@ pub const GENRES: &[Genre] = &[
         inferred: Some(
             "La familia andina y mestiza es inferida: la descripción habla solo de la melodía. Sin compás ni instrumentos indicados.",
         ),
+        melodic: &[
+            MelodicTrait::Diatonic,
+            MelodicTrait::NarrowRange,
+            MelodicTrait::StepsAndUnisons,
+            MelodicTrait::Undulating,
+        ],
     },
     Genre {
         id: "ritmo_guaraca",
@@ -241,6 +290,7 @@ pub const GENRES: &[Genre] = &[
         base: &["percussion.drum_machine", "strings.electric_bass"],
         description: "Estilo creado por Ángel Guaraca que mezcla el canto tradicional kichwa y mestizo de la sierra con bases aceleradas de percusión electrónica, sanjuanito y cumbia chicha para baile continuo.",
         inferred: None,
+        melodic: &[],
     },
     Genre {
         id: "tribal",
@@ -254,6 +304,7 @@ pub const GENRES: &[Genre] = &[
         inferred: Some(
             "Compás 4/4 inferido de «four-on-the-floor» (bombo en cada negra); el rango 126–130 rodea los ~128 BPM indicados.",
         ),
+        melodic: &[],
     },
 ];
 

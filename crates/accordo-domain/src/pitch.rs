@@ -340,6 +340,21 @@ impl KeySignature {
         from_line_of_fifths(self.fifths as i32 + self.mode.tonic_offset())
     }
 
+    /// Nombre en español («Mi menor», «Si♭ mayor», «Re dórico»).
+    pub fn name_es(&self) -> String {
+        let (step, alter) = self.tonic();
+        let mode = match self.mode {
+            Mode::Major => "mayor",
+            Mode::Minor => "menor",
+            Mode::Dorian => "dórico",
+            Mode::Phrygian => "frigio",
+            Mode::Lydian => "lidio",
+            Mode::Mixolydian => "mixolidio",
+            Mode::Locrian => "locrio",
+        };
+        format!("{}{} {mode}", step.name_es(), alter_symbol_unicode(alter))
+    }
+
     fn spelling_center(&self) -> i32 {
         self.fifths as i32 + if self.mode.is_minor_type() { 3 } else { 2 }
     }
@@ -521,5 +536,14 @@ mod tests {
             prop_assert_eq!(s.midi(), midi);
             prop_assert!(s.alter.abs() <= 2);
         }
+    }
+
+    #[test]
+    fn key_names_in_spanish() {
+        let k = |f, m| KeySignature::new(f, m).unwrap().name_es();
+        assert_eq!(k(1, Mode::Minor), "Mi menor");
+        assert_eq!(k(-2, Mode::Major), "Si♭ mayor");
+        assert_eq!(k(3, Mode::Minor), "Fa♯ menor");
+        assert_eq!(k(0, Mode::Dorian), "Re dórico");
     }
 }

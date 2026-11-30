@@ -7,6 +7,8 @@
 //! precisión con modulaciones frecuentes, rubato o música atonal.
 
 pub mod harmony;
+pub mod key;
+pub mod melody;
 pub mod practice;
 
 use std::sync::Arc;
@@ -114,36 +116,102 @@ pub fn notes_profile<'a>(notes: impl IntoIterator<Item = &'a NoteEvent>) -> [f64
     p
 }
 
-/// Cromagrama total de una señal mono (energía por clase de altura, 55 Hz–5 kHz).
-pub fn audio_profile(samples: &[f32], sample_rate: u32) -> [f64; 12] {
+/// Espectros de magnitud (ventana de Hann de 8192 muestras, salto de 4096).
+fn spectra(samples: &[f32], mut each: impl FnMut(&[Complex32])) {
     const FRAME: usize = 8192;
     const HOP: usize = 4096;
-    let mut p = [0.0; 12];
     if samples.len() < FRAME {
-        return p;
+        return;
     }
     let fft = FftPlanner::<f32>::new().plan_fft_forward(FRAME);
     let window: Vec<f32> = (0..FRAME)
         .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / FRAME as f32).cos())
         .collect();
     let mut buf = vec![Complex32::default(); FRAME];
-    let bin_hz = sample_rate as f64 / FRAME as f64;
-    let lo = (55.0 / bin_hz).ceil() as usize;
-    let hi = ((5000.0 / bin_hz) as usize).min(FRAME / 2);
     let mut pos = 0;
     while pos + FRAME <= samples.len() {
         for i in 0..FRAME {
             buf[i] = Complex32::new(samples[pos + i] * window[i], 0.0);
         }
         fft.process(&mut buf);
-        for (k, c) in buf.iter().enumerate().take(hi).skip(lo) {
-            let freq = k as f64 * bin_hz;
-            let midi = 69.0 + 12.0 * (freq / 440.0).log2();
-            let pc = (midi.round() as i64).rem_euclid(12) as usize;
-            p[pc] += (c.norm() as f64).sqrt();
-        }
+        each(&buf[..FRAME / 2]);
         pos += HOP;
     }
+}
+
+/// Desvío de afinación de una grabación respecto a La = 440 Hz, en cents
+/// (−50..50): media circular, ponderada por magnitud, de lo que se apartan
+/// del semitono más cercano los picos espectrales más fuertes entre 100 Hz y
+/// 2 kHz. Una grabación afinada un cuarto de tono alta reparte cada nota
+/// entre dos semitonos y confunde la tonalidad si no se compensa.
+pub fn tuning_cents(samples: &[f32], sample_rate: u32) -> f64 {
+    const FRAME: f64 = 8192.0;
+    let bin_hz = sample_rate as f64 / FRAME;
+    let (lo, hi) = ((100.0 / bin_hz) as usize, (2000.0 / bin_hz) as usize);
+    let (mut re, mut im) = (0.0f64, 0.0f64);
+    spectra(samples, |spec| {
+        let mag: Vec<f64> = spec.iter().map(|c| c.norm() as f64).collect();
+        let mut peaks: Vec<usize> = (lo.max(1)..hi.min(mag.len() - 1))
+            .filter(|&k| mag[k] > mag[k - 1] && mag[k] > mag[k + 1])
+            .collect();
+        peaks.sort_by(|a, b| mag[*b].total_cmp(&mag[*a]));
+        for &k in peaks.iter().take(8) {
+            // Pico interpolado (parábola sobre la magnitud logarítmica).
+            let (a, b, c) = (
+                (mag[k - 1] + 1e-9).ln(),
+                (mag[k] + 1e-9).ln(),
+                (mag[k + 1] + 1e-9).ln(),
+            );
+            let den = a - 2.0 * b + c;
+            let p = if den.abs() > 1e-12 {
+                0.5 * (a - c) / den
+            } else {
+                0.0
+            };
+            let f = (k as f64 + p) * bin_hz;
+            let m = 69.0 + 12.0 * (f / 440.0).log2();
+            let d = m - m.round();
+            re += mag[k] * (std::f64::consts::TAU * d).cos();
+            im += mag[k] * (std::f64::consts::TAU * d).sin();
+        }
+    });
+    if re == 0.0 && im == 0.0 {
+        return 0.0;
+    }
+    im.atan2(re) / std::f64::consts::TAU * 100.0
+}
+
+/// Cromagrama total de una señal mono (energía por clase de altura, 55 Hz–5 kHz),
+/// compensando el desvío de afinación medido con [`tuning_cents`].
+pub fn audio_profile(samples: &[f32], sample_rate: u32) -> [f64; 12] {
+    audio_profile_tuned(samples, sample_rate, tuning_cents(samples, sample_rate))
+}
+
+/// Cromagrama con un desvío de afinación conocido (cents). Solo cuentan los
+/// picos espectrales (las notas) a menos de 40 dB del más fuerte del cuadro:
+/// sumar todas las frecuencias aplana el perfil con el ruido y la percusión.
+pub fn audio_profile_tuned(samples: &[f32], sample_rate: u32, cents: f64) -> [f64; 12] {
+    const FRAME: f64 = 8192.0;
+    let mut p = [0.0; 12];
+    let bin_hz = sample_rate as f64 / FRAME;
+    let lo = ((55.0 / bin_hz).ceil() as usize).max(1);
+    let hi = ((5000.0 / bin_hz) as usize).min(FRAME as usize / 2 - 1);
+    spectra(samples, |spec| {
+        let mag: Vec<f64> = spec.iter().map(|c| c.norm() as f64).collect();
+        let top = mag[lo..hi].iter().cloned().fold(0.0, f64::max);
+        if top <= 0.0 {
+            return;
+        }
+        let floor = top * 0.01;
+        for k in lo..hi {
+            if mag[k] > floor && mag[k] > mag[k - 1] && mag[k] >= mag[k + 1] {
+                let freq = k as f64 * bin_hz;
+                let midi = 69.0 + 12.0 * (freq / 440.0).log2() - cents / 100.0;
+                let pc = (midi.round() as i64).rem_euclid(12) as usize;
+                p[pc] += mag[k];
+            }
+        }
+    });
     p
 }
 
@@ -298,6 +366,49 @@ mod tests {
                     * 0.2
             })
             .collect()
+    }
+
+    #[test]
+    fn detuned_recording_keeps_its_key_and_reports_the_tuning() {
+        // Acordes de La menor (La-Do-Mi, Re-Fa-La, Mi-Sol♯-Si) afinados casi
+        // medio semitono alto con vibrato: cada nota suena a +38 y +58 cents.
+        let sr = 22_050u32;
+        let mut x = Vec::new();
+        for chord in [[57u8, 60, 64], [62, 65, 69], [64, 68, 71], [57, 60, 64]] {
+            for i in 0..sr as usize {
+                let t = i as f64 / sr as f64;
+                let v: f64 = chord
+                    .iter()
+                    .flat_map(|&m| [38.0, 58.0].map(move |c| (m, c)))
+                    .map(|(m, c)| {
+                        let f = 440.0 * 2f64.powf((m as f64 - 69.0) / 12.0 + c / 1200.0);
+                        (std::f64::consts::TAU * f * t).sin()
+                    })
+                    .sum();
+                x.push((v * 0.1) as f32);
+            }
+        }
+        let cents = tuning_cents(&x, sr);
+        assert!((cents - 48.0).abs() < 8.0, "{cents}");
+        let k = estimate_key(&audio_profile(&x, sr));
+        assert_eq!(
+            k[0].key,
+            KeySignature::new(0, Mode::Minor).unwrap(),
+            "{:?}",
+            &k[..3]
+        );
+        // Sin compensar, cada nota se reparte entre su semitono y el siguiente.
+        let raw = audio_profile_tuned(&x, sr, 0.0);
+        let tuned = audio_profile(&x, sr);
+        let pcs = [9usize, 0, 4, 2, 5, 8, 11];
+        let share = |p: &[f64; 12]| pcs.iter().map(|&i| p[i]).sum::<f64>() / p.iter().sum::<f64>();
+        // (0,73 frente a 0,67 al escribir la prueba.)
+        assert!(
+            share(&tuned) > share(&raw) + 0.04,
+            "{} {}",
+            share(&tuned),
+            share(&raw)
+        );
     }
 
     #[test]

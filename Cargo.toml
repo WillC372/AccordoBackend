@@ -61,3 +61,10 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package."rubato"]
 opt-level = 3
+# Análisis de audio (FFT y ritmos) de minutos de grabación: también optimizado.
+[profile.dev.package."rustfft"]
+opt-level = 3
+[profile.dev.package."accordo-style"]
+opt-level = 3
+[profile.dev.package."accordo-analysis"]
+opt-level = 3

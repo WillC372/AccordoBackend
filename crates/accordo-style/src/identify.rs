@@ -18,7 +18,10 @@
 use serde::Serialize;
 use uuid::Uuid;
 
+use std::sync::Arc;
+
 use crate::RhythmPattern;
+use crate::beats::Beats;
 use crate::convert::is_compound;
 use crate::learn::Onset;
 
@@ -32,12 +35,12 @@ pub struct AudioLayers<'a> {
     pub seconds: f64,
 }
 
-const LAYERS: [&str; 5] = ["Bombo", "Caja", "Platillos", "Bajo", "Acorde"];
+pub(crate) const LAYERS: [&str; 5] = ["Bombo", "Caja", "Platillos", "Bajo", "Acorde"];
 /// Duración y salto de los tramos (s).
-const WINDOW: f64 = 6.0;
-const HOP: f64 = 3.0;
+pub(crate) const WINDOW: f64 = 6.0;
+pub(crate) const HOP: f64 = 3.0;
 /// Tolerancia de un ataque respecto a la rejilla, en pasos.
-const TOLERANCE: f64 = 0.25;
+pub(crate) const TOLERANCE: f64 = 0.25;
 const PHASES: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -72,8 +75,23 @@ pub struct Candidate {
     /// Fracción de ataques que cae en la rejilla.
     pub coverage: f32,
     pub layers: Vec<LayerMatch>,
+    /// Rasgos melódicos de la ficha del ritmo comprobados en la melodía.
+    pub melodic: Vec<crate::melodic::TraitCheck>,
+    /// Puntuación solo por el ritmo (antes de los rasgos melódicos).
+    pub rhythm_score: f32,
     pub explanation: Vec<String>,
 }
+
+/// Lo que se sabe de la melodía y la tonalidad de la grabación.
+#[derive(Default)]
+pub struct Melodic<'a> {
+    pub key: Option<&'a accordo_domain::KeySignature>,
+    pub melody: Option<&'a accordo_analysis::melody::MelodyFeatures>,
+}
+
+/// Cuánto puede restar a la puntuación incumplir todos los rasgos melódicos
+/// de la ficha.
+pub const MELODIC_WEIGHT: f32 = 0.3;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,17 +112,17 @@ pub fn drum_band(key: u8) -> usize {
     }
 }
 
-struct Grid {
-    steps: usize,
-    steps_per_bar: usize,
+pub(crate) struct Grid {
+    pub(crate) steps: usize,
+    pub(crate) steps_per_bar: usize,
     /// Pasos por pulso.
-    sub: usize,
-    step_ticks: u64,
-    beat_ticks: u64,
-    compound: bool,
+    pub(crate) sub: usize,
+    pub(crate) step_ticks: u64,
+    pub(crate) beat_ticks: u64,
+    pub(crate) compound: bool,
 }
 
-fn grid(p: &RhythmPattern) -> Grid {
+pub(crate) fn grid(p: &RhythmPattern) -> Grid {
     let compound = is_compound(p.meter);
     let beat_ticks = p.meter.beat_ticks() * if compound { 3 } else { 1 };
     let sub = if compound { 6 } else { 4 };
@@ -121,7 +139,7 @@ fn grid(p: &RhythmPattern) -> Grid {
 }
 
 /// Golpes de cada capa de la plantilla sobre la rejilla (fuerza 0..1).
-fn template(p: &RhythmPattern, g: &Grid) -> [Vec<f32>; 5] {
+pub(crate) fn template(p: &RhythmPattern, g: &Grid) -> [Vec<f32>; 5] {
     let mut v: [Vec<f32>; 5] = std::array::from_fn(|_| vec![0.0; g.steps]);
     let mut put = |layer: usize, at: u32, vel: u8| {
         let s = ((at as f64 / g.step_ticks as f64).round() as usize) % g.steps;
@@ -140,7 +158,7 @@ fn template(p: &RhythmPattern, g: &Grid) -> [Vec<f32>; 5] {
 }
 
 /// Nombre de un paso de la rejilla («pulso 2», «pulso 1, contratiempo»…).
-fn step_name(g: &Grid, s: usize) -> String {
+pub(crate) fn step_name(g: &Grid, s: usize) -> String {
     let bar = s / g.steps_per_bar + 1;
     let within = s % g.steps_per_bar;
     let beat = within / g.sub + 1;
@@ -159,7 +177,7 @@ fn step_name(g: &Grid, s: usize) -> String {
     }
 }
 
-fn pulse_name(p: &RhythmPattern, g: &Grid) -> &'static str {
+pub(crate) fn pulse_name(p: &RhythmPattern, g: &Grid) -> &'static str {
     match (g.compound, p.meter.denominator) {
         (true, 8) => "negras con puntillo",
         (true, 16) => "corcheas con puntillo",
@@ -171,111 +189,271 @@ fn pulse_name(p: &RhythmPattern, g: &Grid) -> &'static str {
     }
 }
 
+/// Cómo se pasa del tiempo a pasos de la rejilla de una plantilla.
+#[derive(Clone, Debug)]
+pub(crate) enum Map {
+    /// Tempo fijo en el tramo: el instante `t` cae en el paso
+    /// `(t − off) / step_sec`.
+    Grid { off: f64, step_sec: f64 },
+    /// Sobre los pulsos detectados: un pulso de la plantilla dura `ratio`
+    /// pulsos detectados y tiene `sub` pasos; `start` es el inicio del tramo.
+    Beat {
+        beats: Arc<Beats>,
+        start: f64,
+        ratio: f64,
+        sub: f64,
+    },
+}
+
+impl Map {
+    /// Paso fraccionario del instante `t` (relativo al tramo).
+    pub(crate) fn pos(&self, t: f64) -> Option<f64> {
+        match self {
+            Map::Grid { off, step_sec } => Some((t - off) / step_sec),
+            Map::Beat {
+                beats,
+                start,
+                ratio,
+                sub,
+            } => beats.phase(start + t).map(|p| p / ratio * sub),
+        }
+    }
+
+    /// Instante (relativo al tramo) del paso fraccionario `k`.
+    pub(crate) fn time(&self, k: f64) -> Option<f64> {
+        match self {
+            Map::Grid { off, step_sec } => Some(off + k * step_sec),
+            Map::Beat {
+                beats,
+                start,
+                ratio,
+                sub,
+            } => beats.time(k / sub * ratio).map(|t| t - start),
+        }
+    }
+}
+
+/// Cómo se busca el tempo de cada tramo.
+pub(crate) enum Timing {
+    /// Sin pulsos detectados: se prueban tempos y fases en el rango (pulsos
+    /// por minuto de la plantilla).
+    Search((f64, f64)),
+    /// Con pulsos detectados: se prueban equivalencias entre el pulso de la
+    /// plantilla y el detectado cuyo tempo caiga en el rango.
+    Beats(Arc<Beats>, (f64, f64)),
+}
+
+/// Equivalencias probadas: un pulso de la plantilla = `r` pulsos detectados
+/// (el seguidor puede enganchar la corchea, la negra, la negra con puntillo
+/// o el compás).
+const RATIOS: [f64; 7] = [1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 1.5, 2.0, 3.0];
+
 /// Mejor ajuste de una plantilla en un tramo.
-struct Fit {
-    score: f32,
-    pulse: f32,
-    coverage: f32,
+#[derive(Clone)]
+pub(crate) struct Fit {
+    pub(crate) score: f32,
+    pub(crate) pulse: f32,
+    pub(crate) coverage: f32,
     /// Ataques acumulados por paso, sin rotar.
-    raw: [Vec<f32>; 5],
+    pub(crate) raw: [Vec<f32>; 5],
     /// Puntuación y parecido por capa de cada compás de arranque posible.
-    rotations: Vec<(f32, [f32; 5])>,
-    cycles: f32,
+    pub(crate) rotations: Vec<(f32, [f32; 5])>,
+    pub(crate) cycles: f32,
+    pub(crate) map: Map,
 }
 
 impl Fit {
     /// Perfil de la capa `l` en coordenadas de la plantilla con la rotación `r`.
-    fn aligned(&self, l: usize, r: usize) -> impl Iterator<Item = f32> + '_ {
+    pub(crate) fn aligned(&self, l: usize, r: usize) -> impl Iterator<Item = f32> + '_ {
         let n = self.raw[l].len();
         (0..n).map(move |j| self.raw[l][(j + r) % n])
     }
 }
 
-fn centered(v: &[f32]) -> (Vec<f32>, f32) {
+pub(crate) fn centered(v: &[f32]) -> (Vec<f32>, f32) {
     let mean = v.iter().sum::<f32>() / v.len() as f32;
     let c: Vec<f32> = v.iter().map(|x| x - mean).collect();
     let norm = c.iter().map(|x| x * x).sum::<f32>().sqrt();
     (c, norm)
 }
 
-fn fit_window(
+/// Preferencia suave por un pulso de baile habitual (≈100 por minuto).
+fn pulse_prior(pulse: f64) -> f32 {
+    (-0.5 * ((pulse / 100.0).ln() / 0.45).powi(2)).exp() as f32
+}
+
+/// Mejor tempo y fase de un tramo. Con plantilla, por parecido con ella en
+/// cada compás de arranque; sin plantilla (`None`), por la constancia de los
+/// golpes de ciclo a ciclo y la fracción que cae en la rejilla (todas las
+/// rotaciones puntúan igual y el compás de arranque se decide después).
+pub(crate) fn fit_window(
     win: &[Vec<Onset>; 5],
+    start: f64,
     seconds: f64,
     g: &Grid,
-    tmpl: &[(Vec<f32>, f32); 5],
+    tmpl: Option<&[(Vec<f32>, f32); 5]>,
     compared: &[bool; 5],
-    pulse_range: (f64, f64),
+    timing: &Timing,
 ) -> Option<Fit> {
     let n_cmp = compared.iter().filter(|c| **c).count();
     if n_cmp == 0 {
         return None;
     }
+    // Candidatos (pulso de la plantilla por minuto, correspondencia).
+    let mut candidates: Vec<(f64, Map)> = Vec::new();
+    match timing {
+        Timing::Search(range) => {
+            let mut pulse = range.0;
+            while pulse <= range.1 {
+                let quarter = pulse * g.beat_ticks as f64 / 960.0;
+                let step_sec = g.step_ticks as f64 / 960.0 * 60.0 / quarter;
+                for ph in 0..PHASES {
+                    let off = ph as f64 / PHASES as f64 * step_sec;
+                    candidates.push((pulse, Map::Grid { off, step_sec }));
+                }
+                pulse *= 1.01;
+            }
+        }
+        Timing::Beats(beats, range) => {
+            let bpm = beats.bpm();
+            for ratio in RATIOS {
+                let pulse = bpm / ratio;
+                if pulse >= range.0 && pulse <= range.1 {
+                    candidates.push((
+                        pulse,
+                        Map::Beat {
+                            beats: beats.clone(),
+                            start,
+                            ratio,
+                            sub: g.sub as f64,
+                        },
+                    ));
+                }
+            }
+        }
+    }
     let mut best: Option<Fit> = None;
-    let mut pulse = pulse_range.0;
-    while pulse <= pulse_range.1 {
-        let quarter = pulse * g.beat_ticks as f64 / 960.0;
-        let step_sec = g.step_ticks as f64 / 960.0 * 60.0 / quarter;
-        for ph in 0..PHASES {
-            let off = ph as f64 / PHASES as f64 * step_sec;
-            let mut prof: [Vec<f32>; 5] = std::array::from_fn(|_| vec![0.0; g.steps]);
-            let (mut on, mut total) = (0.0f32, 0.0f32);
+    for (pulse, map) in candidates {
+        let mut prof: [Vec<f32>; 5] = std::array::from_fn(|_| vec![0.0; g.steps]);
+        let mut cnt = vec![vec![0usize; g.steps]; 5];
+        let (mut on, mut total) = (0.0f32, 0.0f32);
+        for l in 0..5 {
+            if !compared[l] {
+                continue;
+            }
+            for &(t, s) in &win[l] {
+                let Some(x) = map.pos(t) else { continue };
+                total += s;
+                let k = x.round();
+                if (x - k).abs() <= TOLERANCE {
+                    let j = (k as i64).rem_euclid(g.steps as i64) as usize;
+                    prof[l][j] += s;
+                    cnt[l][j] += 1;
+                    on += s;
+                }
+            }
+        }
+        if total <= 0.0 {
+            continue;
+        }
+        let coverage = on / total;
+        let steps_in = match (map.pos(0.0), map.pos(seconds)) {
+            (Some(a), Some(b)) => b - a,
+            _ => seconds * pulse / 60.0 * g.sub as f64,
+        };
+        let n_cycles = (steps_in / g.steps as f64).max(1.0) as f32;
+        let Some(tmpl) = tmpl else {
+            // Constancia: con el tempo correcto, cada paso tiene golpe en
+            // casi todos los ciclos o en casi ninguno (|2p − 1| ≈ 1); con
+            // uno equivocado los golpes se reparten (p intermedios).
+            let mut steady = [0.0f32; 5];
+            let mut used = 0;
             for l in 0..5 {
-                if !compared[l] {
+                if !compared[l] || cnt[l].iter().all(|c| *c == 0) {
                     continue;
                 }
-                for &(t, s) in &win[l] {
-                    total += s;
-                    let x = (t - off) / step_sec;
-                    let k = x.round();
-                    if (x - k).abs() <= TOLERANCE {
-                        prof[l][(k as i64).rem_euclid(g.steps as i64) as usize] += s;
-                        on += s;
-                    }
-                }
+                steady[l] = cnt[l]
+                    .iter()
+                    .map(|&c| (2.0 * (c as f32 / n_cycles).min(1.0) - 1.0).abs())
+                    .sum::<f32>()
+                    / g.steps as f32;
+                used += 1;
             }
-            if total <= 0.0 {
-                return None;
+            if used == 0 {
+                continue;
             }
-            let coverage = on / total;
-            let centered_prof: Vec<(Vec<f32>, f32)> = prof.iter().map(|p| centered(p)).collect();
-            let mut rotations = Vec::with_capacity(g.steps);
-            for r in 0..g.steps {
-                let mut rho = [0.0f32; 5];
-                for l in 0..5 {
-                    let (tz, tn) = &tmpl[l];
-                    let (pz, pn) = &centered_prof[l];
-                    if !compared[l] || *tn <= 1e-6 || *pn <= 1e-6 {
-                        continue;
-                    }
-                    let dot: f32 = (0..g.steps).map(|j| tz[j] * pz[(j + r) % g.steps]).sum();
-                    rho[l] = (dot / (tn * pn)).max(0.0);
-                }
-                let score = rho.iter().sum::<f32>() / n_cmp as f32 * coverage.sqrt();
-                rotations.push((score, rho));
-            }
-            let score = rotations.iter().map(|r| r.0).fold(0.0f32, f32::max);
+            // Con un tempo doble la rejilla es más fina y casi todo ataque cae
+            // en ella sin perder constancia: se prefiere un pulso de baile
+            // habitual. Los tempos lentos ya pierden constancia.
+            let score = steady.iter().sum::<f32>() / used as f32 * coverage * pulse_prior(pulse);
             if best.as_ref().is_none_or(|b| score > b.score) {
-                let cycle_sec = step_sec * g.steps as f64;
                 best = Some(Fit {
                     score,
                     pulse: pulse as f32,
                     coverage,
                     raw: prof,
-                    rotations,
-                    cycles: (seconds / cycle_sec).max(1.0) as f32,
+                    rotations: vec![(score, steady); g.steps],
+                    cycles: n_cycles,
+                    map,
                 });
             }
+            continue;
+        };
+        let centered_prof: Vec<(Vec<f32>, f32)> = prof.iter().map(|p| centered(p)).collect();
+        let mut rotations = Vec::with_capacity(g.steps);
+        for r in 0..g.steps {
+            let mut rho = [0.0f32; 5];
+            for l in 0..5 {
+                let (tz, tn) = &tmpl[l];
+                let (pz, pn) = &centered_prof[l];
+                if !compared[l] || *tn <= 1e-6 || *pn <= 1e-6 {
+                    continue;
+                }
+                let dot: f32 = (0..g.steps).map(|j| tz[j] * pz[(j + r) % g.steps]).sum();
+                rho[l] = (dot / (tn * pn)).max(0.0);
+            }
+            let score = rho.iter().sum::<f32>() / n_cmp as f32 * coverage.sqrt();
+            rotations.push((score, rho));
         }
-        pulse *= 1.01;
+        let score = rotations.iter().map(|r| r.0).fold(0.0f32, f32::max);
+        if best.as_ref().is_none_or(|b| score > b.score) {
+            best = Some(Fit {
+                score,
+                pulse: pulse as f32,
+                coverage,
+                raw: prof,
+                rotations,
+                cycles: n_cycles,
+                map,
+            });
+        }
     }
     best
+}
+
+/// Pulsos de la grabación (si se pueden seguir) con las capas ponderadas: el
+/// bombo y el bajo marcan más el pulso.
+pub(crate) fn track_beats(audio: &AudioLayers) -> Option<Arc<Beats>> {
+    let all = all_layers(audio);
+    const WEIGHTS: [f32; 5] = [1.0, 0.5, 0.3, 1.0, 0.7];
+    let layers: Vec<(&[Onset], f32)> = all.iter().zip(WEIGHTS).map(|(o, w)| (*o, w)).collect();
+    crate::beats::beats(&layers, audio.seconds, (40.0, 240.0)).map(Arc::new)
+}
+
+/// Forma de buscar el tempo para un rango de pulsos de la plantilla.
+pub(crate) fn timing(beats: &Option<Arc<Beats>>, range: (f64, f64)) -> Timing {
+    match beats {
+        Some(b) => Timing::Beats(b.clone(), range),
+        None => Timing::Search(range),
+    }
 }
 
 /// Compás de arranque de cada tramo. Varias rotaciones pueden ajustar casi
 /// igual (una plantilla simétrica); entre ellas se elige la que concuerda con
 /// los tramos ya alineados, empezando por el tramo que mejor ajusta y, en él,
-/// por la que pone los ataques más fuertes en el primer pulso.
-fn consistent_rotations(fits: &[Fit], compared: &[bool; 5]) -> Vec<usize> {
+/// por la que pone en el primer pulso los ataques más fuertes, sobre todo de
+/// bombo y bajo.
+pub(crate) fn consistent_rotations(fits: &[Fit], compared: &[bool; 5]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..fits.len()).collect();
     order.sort_by(|&a, &b| fits[b].score.total_cmp(&fits[a].score));
     let steps = fits.first().map_or(0, |f| f.raw[0].len());
@@ -294,7 +472,9 @@ fn consistent_rotations(fits: &[Fit], compared: &[bool; 5]) -> Vec<usize> {
                         return 0.0;
                     }
                     if k == 0 {
-                        a[0] / max
+                        // El primer pulso lo marcan sobre todo el bombo y el bajo.
+                        const DOWNBEAT: [f32; 5] = [1.0, 0.3, 0.2, 1.0, 0.5];
+                        DOWNBEAT[l] * a[0] / max
                     } else {
                         a.iter().zip(&reference[l]).map(|(x, y)| x / max * y).sum()
                     }
@@ -326,38 +506,67 @@ fn list(v: &[String]) -> String {
     v.join("; ")
 }
 
-/// Compara la grabación con cada plantilla y explica el resultado.
-pub fn identify(audio: &AudioLayers, patterns: &[RhythmPattern]) -> Identification {
-    let all: [&[Onset]; 5] = [
+/// Tramo de la grabación con sus ataques en tiempo relativo a su inicio.
+pub(crate) struct Window {
+    pub(crate) start: f64,
+    pub(crate) len: f64,
+    pub(crate) onsets: [Vec<Onset>; 5],
+}
+
+/// Las cinco capas en el orden de [`LAYERS`].
+pub(crate) fn all_layers<'a>(audio: &AudioLayers<'a>) -> [&'a [Onset]; 5] {
+    [
         audio.drums[0],
         audio.drums[1],
         audio.drums[2],
         audio.bass,
         audio.harmony,
-    ];
-    // Capa activa: al menos un ataque cada dos segundos.
-    let active: [bool; 5] =
-        std::array::from_fn(|l| all[l].len() as f64 >= 0.5 * audio.seconds.max(1.0));
-    // Tramos.
+    ]
+}
+
+/// Tramos de [`WINDOW`] s cada [`HOP`] s con al menos tres ataques.
+pub(crate) fn windows(audio: &AudioLayers) -> Vec<Window> {
+    let all = all_layers(audio);
     let mut starts = vec![0.0];
     while starts.last().unwrap() + WINDOW < audio.seconds {
         starts.push(starts.last().unwrap() + HOP);
     }
-    let windows: Vec<(f64, [Vec<Onset>; 5])> = starts
+    starts
         .iter()
-        .map(|&a| {
-            let len = WINDOW.min(audio.seconds - a).max(0.0);
-            let w = std::array::from_fn(|l| {
+        .map(|&a| Window {
+            start: a,
+            len: WINDOW.min(audio.seconds - a).max(0.0),
+            onsets: std::array::from_fn(|l| {
                 all[l]
                     .iter()
                     .filter(|(t, _)| *t >= a && *t < a + WINDOW)
                     .map(|&(t, s)| (t - a, s))
                     .collect()
-            });
-            (len, w)
+            }),
         })
-        .filter(|(_, w): &(f64, [Vec<Onset>; 5])| w.iter().map(Vec::len).sum::<usize>() >= 3)
-        .collect();
+        .filter(|w| w.onsets.iter().map(Vec::len).sum::<usize>() >= 3)
+        .collect()
+}
+
+/// Compara la grabación con cada plantilla y explica el resultado.
+pub fn identify(audio: &AudioLayers, patterns: &[RhythmPattern]) -> Identification {
+    identify_with(audio, patterns, &Melodic::default())
+}
+
+/// Como [`identify`], comprobando además los rasgos melódicos que la ficha de
+/// cada ritmo menciona: cada rasgo incumplido resta una parte de
+/// [`MELODIC_WEIGHT`]; un ritmo sin rasgos descritos no cambia.
+pub fn identify_with(
+    audio: &AudioLayers,
+    patterns: &[RhythmPattern],
+    melodic: &Melodic,
+) -> Identification {
+    let all = all_layers(audio);
+    // Capa activa: al menos un ataque cada dos segundos.
+    let active: [bool; 5] =
+        std::array::from_fn(|l| all[l].len() as f64 >= 0.5 * audio.seconds.max(1.0));
+    let windows = windows(audio);
+    let beats = track_beats(audio);
 
     let mut candidates = Vec::new();
     for p in patterns {
@@ -378,7 +587,17 @@ pub fn identify(audio: &AudioLayers, patterns: &[RhythmPattern]) -> Identificati
         };
         let fits: Vec<Fit> = windows
             .iter()
-            .filter_map(|(len, w)| fit_window(w, *len, &g, &tmpl, &compared, range))
+            .filter_map(|w| {
+                fit_window(
+                    &w.onsets,
+                    w.start,
+                    w.len,
+                    &g,
+                    Some(&tmpl),
+                    &compared,
+                    &timing(&beats, range),
+                )
+            })
             .collect();
         let rot = consistent_rotations(&fits, &compared);
         let n = fits.len().max(1) as f32;
@@ -481,6 +700,36 @@ pub fn identify(audio: &AudioLayers, patterns: &[RhythmPattern]) -> Identificati
             explanation.push(line);
             layers.push(m);
         }
+        let traits = genre.map_or(&[][..], |g| g.melodic);
+        let checks: Vec<crate::melodic::TraitCheck> = match melodic.melody {
+            Some(f) => traits
+                .iter()
+                .filter_map(|t| crate::melodic::check(*t, f, melodic.key))
+                .collect(),
+            None => Vec::new(),
+        };
+        let rhythm_score = score;
+        let mut score = score;
+        if !checks.is_empty() {
+            let failed = checks.iter().filter(|c| !c.ok).count();
+            score *= 1.0 - MELODIC_WEIGHT * failed as f32 / checks.len() as f32;
+            explanation.push(format!(
+                "Melodía según tu descripción del ritmo: {} de {} rasgos se cumplen{}.",
+                checks.len() - failed,
+                checks.len(),
+                if failed > 0 {
+                    format!(" (ritmo {} → total {})", pct(rhythm_score), pct(score))
+                } else {
+                    String::new()
+                }
+            ));
+            explanation.extend(checks.iter().map(|c| c.explanation.clone()));
+        } else if !traits.is_empty() {
+            explanation.push(
+                "Tu descripción de este ritmo menciona rasgos de la melodía, pero no se pudo medir la melodía."
+                    .into(),
+            );
+        }
         if !p.validated {
             explanation.push("La plantilla no está validada por un músico.".into());
         }
@@ -495,6 +744,8 @@ pub fn identify(audio: &AudioLayers, patterns: &[RhythmPattern]) -> Identificati
             pulse_bpm: pulse,
             coverage,
             layers,
+            melodic: checks,
+            rhythm_score,
             explanation,
         });
     }
