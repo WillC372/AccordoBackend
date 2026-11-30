@@ -178,6 +178,8 @@ fn main() {
         "{} grabaciones; umbral de constancia {threshold}",
         songs.len()
     );
+    // Aciertos de cada grabación en las dos mitades.
+    let mut hits_of: Vec<usize> = vec![0; songs.len()];
     let mut correct = 0;
     let mut total = 0;
     for (train_first, label) in [
@@ -198,7 +200,7 @@ fn main() {
             })
             .collect();
         println!("\n## {label}");
-        for (s, own) in songs.iter().zip(&templates) {
+        for (i, (s, own)) in songs.iter().zip(&templates).enumerate() {
             let (a, b) = if train_first {
                 (mid(s), s.seconds)
             } else {
@@ -208,6 +210,9 @@ fn main() {
             let r = identify::identify(&layers(&o, b - a), &templates);
             let top = &r.candidates[0];
             let ok = top.pattern_id == own.id;
+            if ok {
+                hits_of[i] += 1;
+            }
             total += 1;
             if ok {
                 correct += 1;
@@ -227,14 +232,57 @@ fn main() {
     }
     println!("\nAciertos: {correct} de {total}");
     if let Some(out) = args.get(2) {
-        let full: Vec<serde_json::Value> = songs
+        let pct = |x: f32| format!("{} %", (x * 100.0).round() as i32);
+        let names = ["bombo", "caja", "platillos", "bajo", "acorde"];
+        let full: Vec<RhythmPattern> = songs
             .iter()
-            .map(|s| {
-                let (p, r) = learn(s, &s.layers, &s.bass, &s.other, s.seconds, threshold);
-                serde_json::json!({"pattern": p, "report": r})
+            .zip(&hits_of)
+            .map(|(s, &hits)| {
+                let (mut p, r) = learn(s, &s.layers, &s.bass, &s.other, s.seconds, threshold);
+                let g = accordo_style::genres::genre(s.genre).expect("ritmo del catálogo");
+                let index = accordo_style::genres::GENRES.iter().position(|x| x.id == g.id).unwrap();
+                p.id = accordo_style::drafts::reference_id(index);
+                p.name = "Referencia ACCORDO".into();
+                p.genre = g.name.into();
+                p.genre_id = Some(g.id.into());
+                let meter = format!("{}/{}", p.meter.numerator, p.meter.denominator);
+                let meter_note = if g.meters.is_empty() {
+                    let sig = |n, d| accordo_domain::TimeSignature::new(n, d).unwrap();
+                    let c = autolearn::meter_candidates(&layers(&s.layers, s.seconds), &[sig(2, 4), sig(3, 4), sig(6, 8)]);
+                    format!(
+                        "Compás {meter} medido en la grabación, porque tu descripción no lo indica (claridad: {}).",
+                        c.iter()
+                            .map(|(m, sc, _, _)| format!("{}/{} {:.2}", m.numerator, m.denominator, sc))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                } else {
+                    format!("Compás {meter}, de tu descripción del ritmo.")
+                };
+                let kept: Vec<String> = (0..5)
+                    .filter(|&l| r.consistency[l] > 0.0)
+                    .map(|l| format!("{} {}", names[l], pct(r.consistency[l])))
+                    .collect();
+                let empty: Vec<&str> = (0..5).filter(|&l| r.consistency[l] == 0.0).map(|l| names[l]).collect();
+                p.notes = format!(
+                    "Plantilla de referencia aprendida por ACCORDO de tu grabación «{}» ({:.0} s), sin validar. {meter_note} Pulso ≈{:.0} por minuto; {} ciclos analizados; el {} de los ataques cae en la rejilla. Se conservaron los golpes que aparecen en al menos el {} de los ciclos. Constancia por capa: {}{}. Validación por mitades de la grabación (aprender con una mitad y reconocer la otra entre las 12 plantillas): {}. Revísala con un músico antes de darla por buena.",
+                    s.name.clone() + ".m4a",
+                    s.seconds,
+                    r.pulse_bpm,
+                    r.cycles,
+                    pct(r.coverage),
+                    pct(threshold),
+                    if kept.is_empty() { "ninguna capa con golpes constantes".to_string() } else { kept.join(", ") },
+                    if empty.is_empty() || kept.is_empty() { String::new() } else { format!(" (sin golpes constantes de {})", empty.join(", ")) },
+                    match hits { 2 => "se reconoció en las dos mitades", 1 => "se reconoció en una de las dos mitades", _ => "no se reconoció en ninguna mitad: es poco fiable" },
+                );
+                p.source = Some(format!("{}.m4a", s.name));
+                p.validated = false;
+                p.validate().expect("plantilla válida");
+                p
             })
             .collect();
         std::fs::write(out, serde_json::to_vec_pretty(&full).unwrap()).unwrap();
-        println!("Plantillas completas guardadas en {out}");
+        println!("Plantillas de referencia guardadas en {out}");
     }
 }

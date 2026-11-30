@@ -30,6 +30,12 @@ pub const WITHOUT_DRAFT: &[(&str, &str)] = &[
 /// tecnomerengue): se borran de la biblioteca.
 pub const RETIRED: &[Uuid] = &[draft_id(3), draft_id(7), draft_id(11)];
 
+/// Identificador fijo de la plantilla de referencia del ritmo `index` del
+/// catálogo (para no duplicarla al volver a añadirla).
+pub const fn reference_id(index: usize) -> Uuid {
+    Uuid::from_u128(0x0acc_0de0_0000_4000_8000_0000_0000_0000 | index as u128)
+}
+
 const fn draft_id(n: u128) -> Uuid {
     Uuid::from_u128(0x0acc_0d0a_0000_4000_8000_0000_0000_0000 | n)
 }
