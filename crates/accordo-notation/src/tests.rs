@@ -403,3 +403,75 @@ fn binary_rhythms_have_no_tuplets() {
     );
     assert!(!render_track(&p, &t).unwrap().mei.contains("<tuplet"));
 }
+
+#[test]
+fn multiple_verses_are_engraved_independently() {
+    let mut a = note(0, 960, Step::C, 0, 5);
+    let mut b = note(960, 960, Step::D, 0, 5);
+    a.lyric = Some("Can-".into());
+    b.lyric = Some("to".into());
+    // Estrofa 2 en la segunda nota solamente; estrofa 3 en la primera.
+    a.more_verses = vec![String::new(), "Sol".into()];
+    b.more_verses = vec!["mar".into()];
+    let (p, t) = project_with("strings.violin", vec![a, b]);
+    let m1 = measure(&render_track(&p, &t).unwrap().mei, 1).to_owned();
+    assert!(
+        m1.contains(r#"<verse n="1"><syl wordpos="i" con="d">Can</syl></verse>"#),
+        "{m1}"
+    );
+    assert!(
+        m1.contains(r#"<verse n="3"><syl>Sol</syl></verse>"#),
+        "{m1}"
+    );
+    assert!(
+        m1.contains(r#"<verse n="2"><syl>mar</syl></verse>"#),
+        "{m1}"
+    );
+    assert!(
+        m1.contains(r#"<verse n="1"><syl wordpos="t">to</syl></verse>"#),
+        "{m1}"
+    );
+    assert_eq!(count(&m1, r#"<verse n="2">"#), 1);
+}
+
+#[test]
+fn duplets_and_quadruplets_in_compound_meter() {
+    // 6/8: dosillo en el primer pulso, cuatrillo en el segundo.
+    let (mut p, t) = project_with(
+        "strings.violin",
+        vec![
+            note(0, 720, Step::C, 0, 5),
+            note(720, 720, Step::D, 0, 5),
+            note(1440, 360, Step::E, 0, 5),
+            note(1800, 360, Step::F, 0, 5),
+            note(2160, 360, Step::G, 0, 5),
+            note(2520, 360, Step::A, 0, 5),
+        ],
+    );
+    p.meter.set(0, TimeSignature::new(6, 8).unwrap());
+    let r = render_track(&p, &t).unwrap();
+    let m1 = measure(&r.mei, 1);
+    assert!(m1.contains(r#"<tuplet num="2" numbase="3">"#), "{m1}");
+    assert!(m1.contains(r#"<tuplet num="4" numbase="3">"#), "{m1}");
+    assert_eq!(count(m1, r#"dur="8""#), 6, "{m1}");
+    assert!(!m1.contains("dots="), "{m1}");
+    // Negra con puntillo en el segundo pulso: una sola figura.
+    let (mut p2, t2) = project_with("strings.violin", vec![note(1440, 1440, Step::G, 0, 5)]);
+    p2.meter.set(0, TimeSignature::new(6, 8).unwrap());
+    let m = measure(&render_track(&p2, &t2).unwrap().mei, 1).to_owned();
+    assert!(m.contains(r#"pname="g" oct="5" dur="4" dots="1"/>"#), "{m}");
+    assert!(!m.contains("tie="), "{m}");
+    // Ritmos naturales de 6/8 (negra + corchea, corcheas) sin valoraciones especiales.
+    let (mut p, t) = project_with(
+        "strings.violin",
+        vec![
+            note(0, 960, Step::C, 0, 5),
+            note(960, 480, Step::D, 0, 5),
+            note(1440, 720, Step::E, 0, 5),
+            note(2160, 240, Step::F, 0, 5),
+            note(2400, 480, Step::G, 0, 5),
+        ],
+    );
+    p.meter.set(0, TimeSignature::new(6, 8).unwrap());
+    assert!(!render_track(&p, &t).unwrap().mei.contains("<tuplet"));
+}

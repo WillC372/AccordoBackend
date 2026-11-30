@@ -270,7 +270,7 @@ pub fn export_project(project: &Project) -> Option<String> {
                                     let prev =
                                         ei.checked_sub(1).and_then(|i| layer.events[i].tuplet);
                                     let next = layer.events.get(ei + 1).and_then(|n| n.tuplet);
-                                    (prev != Some(t), next != Some(t))
+                                    (t, prev != Some(t), next != Some(t))
                                 });
                                 if let Some(d) = e.dynamic {
                                     let _ = write!(
@@ -323,17 +323,20 @@ fn write_event(
     staff: usize,
     unpitched: bool,
     slur_numbers: &std::collections::HashMap<uuid::Uuid, u8>,
-    // Tresillo: (empieza aquí, termina aquí).
-    tuplet: Option<(bool, bool)>,
+    // Valoración especial: (proporción, empieza aquí, termina aquí).
+    tuplet: Option<(super::TupletRef, bool, bool)>,
 ) {
     let dots = "<dot/>".repeat(e.dots as usize);
-    let time_mod = if tuplet.is_some() {
-        "<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>"
-    } else {
-        ""
+    let time_mod = match tuplet {
+        Some((t, ..)) => format!(
+            "<time-modification><actual-notes>{}</actual-notes><normal-notes>{}</normal-notes></time-modification>",
+            t.num, t.numbase
+        ),
+        None => String::new(),
     };
+    let time_mod = time_mod.as_str();
     let mut tuplet_marks = String::new();
-    if let Some((start, stop)) = tuplet {
+    if let Some((_, start, stop)) = tuplet {
         if start {
             tuplet_marks.push_str(r#"<tuplet type="start" bracket="yes"/>"#);
         }
@@ -466,13 +469,17 @@ fn write_event(
             }
             x.push_str("</notations>");
         }
-        if let (0, Some(l)) = (i, &e.lyric) {
-            let _ = write!(
-                x,
-                r#"<lyric number="1"><syllabic>{}</syllabic><text>{}</text></lyric>"#,
-                e.syllabic.unwrap_or("single"),
-                xml_escape(l)
-            );
+        if i == 0 {
+            for (v, syl) in e.lyrics.iter().enumerate() {
+                let Some(syl) = syl else { continue };
+                let _ = write!(
+                    x,
+                    r#"<lyric number="{}"><syllabic>{}</syllabic><text>{}</text></lyric>"#,
+                    v + 1,
+                    syl.syllabic,
+                    xml_escape(&syl.text)
+                );
+            }
         }
         x.push_str("</note>");
     }

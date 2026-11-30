@@ -36,6 +36,8 @@ fn sample_project() -> Project {
     quena.notes[0].dynamic = Some(accordo_domain::Dynamic::P);
     quena.notes[0].lyric = Some("Huay-".into());
     quena.notes[1].lyric = Some("no".into());
+    quena.notes[0].more_verses = vec!["Can-".into()];
+    quena.notes[1].more_verses = vec!["to".into()];
     quena.notes[0].slur_to = Some(quena.notes[2].id);
     let mut piano = instruments::instrument("keys.piano").unwrap().new_part();
     piano.insert_note(note(0, 1920, Step::C, 0, 3));
@@ -230,6 +232,9 @@ fn musicxml_roundtrip_from_notation_export() {
     );
     assert!(xml.contains(r#"<syllabic>begin</syllabic><text>Huay</text>"#));
     assert!(xml.contains(r#"<syllabic>end</syllabic><text>no</text>"#));
+    assert!(
+        xml.contains(r#"<lyric number="2"><syllabic>begin</syllabic><text>Can</text></lyric>"#)
+    );
     let imported = musicxml::import_musicxml(xml.as_bytes()).unwrap();
 
     assert!((imported.tempo[0].bpm - 96.0).abs() < 0.01);
@@ -267,8 +272,8 @@ fn musicxml_roundtrip_from_notation_export() {
                 n.duration.0,
                 n.pitch.to_string(),
                 format!(
-                    "{:?}{:?}{:?}{slur_end:?}",
-                    n.articulations, n.dynamic, n.lyric
+                    "{:?}{:?}{:?}{:?}{slur_end:?}",
+                    n.articulations, n.dynamic, n.lyric, n.more_verses
                 ),
             )
         };

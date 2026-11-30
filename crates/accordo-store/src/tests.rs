@@ -66,6 +66,7 @@ fn rich_project() -> Project {
             n.articulations = vec![Articulation::Staccato, Articulation::Accent];
             n.dynamic = Some(Dynamic::Mf);
             n.lyric = Some("Ca".into());
+            n.more_verses = vec![String::new(), "Tres".into()];
         }
         part.insert_note(n);
     }
@@ -330,6 +331,7 @@ fn migrates_v1_projects() {
                 n.dynamic = None;
                 n.lyric = None;
                 n.slur_to = None;
+                n.more_verses.clear();
             }
         }
     }
@@ -341,6 +343,7 @@ fn migrates_v1_projects() {
              ALTER TABLE note_event DROP COLUMN dynamic;
              ALTER TABLE note_event DROP COLUMN lyric;
              ALTER TABLE note_event DROP COLUMN slur_to;
+             ALTER TABLE note_event DROP COLUMN more_verses;
              PRAGMA user_version = 1;",
         )
         .unwrap();

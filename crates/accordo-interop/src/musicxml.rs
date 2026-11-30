@@ -434,16 +434,31 @@ pub fn import_musicxml(bytes: &[u8]) -> Result<ImportedScore, InteropError> {
                                     .push(accordo_domain::Articulation::Fermata);
                             }
                         }
-                        if let Some(l) = el.children().find(|c| c.has_tag_name("lyric")) {
+                        for l in el.children().filter(|c| c.has_tag_name("lyric")) {
                             // Sílaba que continúa: se guarda con guion final.
                             let hyphen = matches!(text(l, "syllabic"), Some("begin" | "middle"));
-                            note.lyric = text(l, "text").filter(|t| !t.is_empty()).map(|t| {
+                            let verse: usize = l
+                                .attribute("number")
+                                .and_then(|n| n.parse().ok())
+                                .filter(|&n| (1..=8).contains(&n))
+                                .unwrap_or(1);
+                            let syl = text(l, "text").filter(|t| !t.is_empty()).map(|t| {
                                 if hyphen {
                                     format!("{t}-")
                                 } else {
                                     t.to_owned()
                                 }
                             });
+                            if let Some(syl) = syl {
+                                if verse == 1 {
+                                    note.lyric = Some(syl);
+                                } else {
+                                    if note.more_verses.len() < verse - 1 {
+                                        note.more_verses.resize(verse - 1, String::new());
+                                    }
+                                    note.more_verses[verse - 2] = syl;
+                                }
+                            }
                         }
                         let slur_marks: Vec<(&str, &str)> = child(el, "notations")
                             .map(|n| {

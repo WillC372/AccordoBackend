@@ -57,14 +57,82 @@ const NOTE_VALUES: [(u64, &str, u8, u64); 13] = [
     (30, "128", 0, 30),
 ];
 
-/// Ventanas de tresillo de una capa en un compás (posiciones relativas al
-/// compás): dos pulsos con negras de tresillo, un pulso con corcheas de
-/// tresillo o medio pulso con semicorcheas de tresillo. Los compases
-/// compuestos no se analizan; otras agrupaciones (quintillos…) se aproximan.
-fn triplet_windows(points: &[u64], bar: u64, beat: u64, compound: bool) -> Vec<(u64, u64)> {
-    if compound || beat % 48 != 0 {
+/// Ventana de valoración especial: `num` figuras en el tiempo de `numbase`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window {
+    pub start: u64,
+    pub end: u64,
+    pub num: u8,
+    pub numbase: u8,
+}
+
+/// Valoración especial a la que pertenece una figura.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TupletRef {
+    /// Índice de la ventana dentro del compás y la capa.
+    pub id: usize,
+    pub num: u8,
+    pub numbase: u8,
+}
+
+/// Ventanas de valoración especial de una capa en un compás (posiciones
+/// relativas al compás).
+/// - Compases simples: tresillos de negras (dos pulsos), de corcheas (un
+///   pulso) o de semicorcheas (medio pulso).
+/// - Compases compuestos: dosillos (2:3) y cuatrillos (4:3) en un pulso.
+///
+/// Otras agrupaciones (quintillos…) se aproximan con figuras binarias.
+fn tuplet_windows(points: &[u64], bar: u64, beat: u64, compound: bool) -> Vec<Window> {
+    if beat % 48 != 0 {
         return Vec::new();
     }
+    let inner = |w: u64, span: u64| -> Vec<u64> {
+        let mut v: Vec<u64> = points
+            .iter()
+            .copied()
+            .filter(|&p| p > w && p < w + span)
+            .map(|p| p - w)
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    if compound {
+        // Dosillo: el pulso partido exactamente en dos (se prefiere a dos
+        // corcheas con puntillo, como se escribe habitualmente en 6/8).
+        // Cuatrillo: cuartos de pulso que no caen en semicorcheas.
+        let mut out = Vec::new();
+        let mut w = 0;
+        while w + beat <= bar {
+            let pts = inner(w, beat);
+            let (num, numbase) = if pts == [beat / 2] {
+                (2, 3)
+            } else if !pts.is_empty()
+                && pts.iter().all(|&p| p % (beat / 4) == 0)
+                && pts.iter().any(|&p| p % (beat / 6) != 0)
+            {
+                (4, 3)
+            } else {
+                (0, 0)
+            };
+            if num > 0 {
+                out.push(Window {
+                    start: w,
+                    end: w + beat,
+                    num,
+                    numbase,
+                });
+            }
+            w += beat;
+        }
+        return out;
+    }
+    let triplet = |start: u64, end: u64| Window {
+        start,
+        end,
+        num: 3,
+        numbase: 2,
+    };
     let inner = |w: u64, span: u64| -> Vec<u64> {
         points
             .iter()
@@ -74,7 +142,7 @@ fn triplet_windows(points: &[u64], bar: u64, beat: u64, compound: bool) -> Vec<(
             .collect()
     };
     let binary = |x: u64, span: u64| x % (span / 16) == 0;
-    let mut out: Vec<(u64, u64)> = Vec::new();
+    let mut out: Vec<Window> = Vec::new();
     let mut w = 0;
     while w + beat <= bar {
         // Negras de tresillo: dos pulsos con todos los puntos en tercios.
@@ -86,7 +154,7 @@ fn triplet_windows(points: &[u64], bar: u64, beat: u64, compound: bool) -> Vec<(
                 && pts.iter().any(|&p| !binary(p, two))
                 && pts.iter().all(|&p| p != beat)
             {
-                out.push((w, w + two));
+                out.push(triplet(w, w + two));
                 w += two;
                 continue;
             }
@@ -97,7 +165,7 @@ fn triplet_windows(points: &[u64], bar: u64, beat: u64, compound: bool) -> Vec<(
             && pts.iter().all(|&p| p % (beat / 3) == 0)
             && pts.iter().any(|&p| !binary(p, beat))
         {
-            out.push((w, w + beat));
+            out.push(triplet(w, w + beat));
         } else {
             // Semicorcheas de tresillo: cada mitad del pulso por separado.
             let half = beat / 2;
@@ -107,7 +175,7 @@ fn triplet_windows(points: &[u64], bar: u64, beat: u64, compound: bool) -> Vec<(
                     && pts.iter().all(|&p| p % (half / 3) == 0)
                     && pts.iter().any(|&p| !binary(p, half))
                 {
-                    out.push((h, h + half));
+                    out.push(triplet(h, h + half));
                 }
             }
         }
@@ -116,34 +184,46 @@ fn triplet_windows(points: &[u64], bar: u64, beat: u64, compound: bool) -> Vec<(
     out
 }
 
-/// Como [`decompose`], pero dentro de las ventanas de tresillo escribe las
-/// figuras con su valor nominal (×3/2) y las marca con el índice de ventana.
+/// Como [`decompose`], pero dentro de las ventanas de valoración especial
+/// escribe las figuras con su valor nominal (× num/numbase) y las marca.
 fn decompose_tuplets(
     pos: u64,
     len: u64,
     beat: u64,
     is_rest: bool,
     compound: bool,
-    windows: &[(u64, u64)],
-) -> Vec<(&'static str, u8, u64, Option<usize>)> {
+    windows: &[Window],
+) -> Vec<(&'static str, u8, u64, Option<TupletRef>)> {
     let mut out = Vec::new();
     let (mut p, end) = (pos, pos + len);
     while p < end {
-        if let Some((i, &(ws, we))) = windows
+        if let Some((i, w)) = windows
             .iter()
             .enumerate()
-            .find(|(_, w)| p >= w.0 && p < w.1)
+            .find(|(_, w)| p >= w.start && p < w.end)
         {
-            let q = end.min(we);
-            let unit = (we - ws) / 3 * 3 / 2;
-            for (d, dots, t) in decompose((p - ws) * 3 / 2, (q - p) * 3 / 2, unit, is_rest, false) {
-                out.push((d, dots, t * 2 / 3, Some(i)));
+            let q = end.min(w.end);
+            let (num, base) = (w.num as u64, w.numbase as u64);
+            let unit = (w.end - w.start) * num / base / num;
+            let r = TupletRef {
+                id: i,
+                num: w.num,
+                numbase: w.numbase,
+            };
+            for (d, dots, t) in decompose(
+                (p - w.start) * num / base,
+                (q - p) * num / base,
+                unit,
+                is_rest,
+                false,
+            ) {
+                out.push((d, dots, t * base / num, Some(r)));
             }
             p = q;
         } else {
             let next = windows
                 .iter()
-                .map(|w| w.0)
+                .map(|w| w.start)
                 .filter(|&s| s > p)
                 .min()
                 .unwrap_or(u64::MAX);
@@ -177,7 +257,11 @@ fn decompose(
                 return false;
             }
             if !is_rest {
-                return pos % v.3 == 0;
+                // En compases compuestos, una figura de pulsos completos
+                // (negra con puntillo, blanca con puntillo) puede empezar en
+                // cualquier pulso.
+                let whole_beats = compound && pos % beat == 0 && v.0 % beat == 0;
+                return pos % v.3 == 0 || whole_beats;
             }
             if v.2 > 0 && !compound {
                 return false;
@@ -318,6 +402,16 @@ pub struct LaidNote {
     pub out_of_range: bool,
 }
 
+/// Sílaba de una estrofa.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Syllable {
+    /// Texto sin el guion final.
+    pub text: String,
+    /// Posición en la palabra, como en MusicXML: "single", "begin",
+    /// "middle" o "end".
+    pub syllabic: &'static str,
+}
+
 /// Figura o silencio de una capa.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LaidEvent {
@@ -334,16 +428,13 @@ pub struct LaidEvent {
     pub articulations: Vec<accordo_domain::Articulation>,
     /// Dinámica que empieza aquí.
     pub dynamic: Option<accordo_domain::Dynamic>,
-    /// Sílaba de la letra (sin el guion final).
-    pub lyric: Option<String>,
-    /// Posición de la sílaba en la palabra, como en MusicXML: "single",
-    /// "begin", "middle" o "end".
-    pub syllabic: Option<&'static str>,
+    /// Sílabas por estrofa (índice 0 = estrofa 1).
+    pub lyrics: Vec<Option<Syllable>>,
     /// Ligaduras de expresión que empiezan aquí: id de la nota final.
     pub slurs: Vec<uuid::Uuid>,
     /// Tresillo (3:2) al que pertenece la figura, numerado dentro del compás.
     /// `dur` y `dots` son la figura escrita; `ticks`, la duración real.
-    pub tuplet: Option<usize>,
+    pub tuplet: Option<TupletRef>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -462,7 +553,7 @@ pub fn layout_track<'a>(project: &Project, track: &'a Track) -> Option<Layout<'a
                     .iter()
                     .flat_map(|g| [g.start.max(ms) - ms, (g.start + g.dur).min(me) - ms])
                     .collect();
-                let windows = triplet_windows(&points, me - ms, beat, compound);
+                let windows = tuplet_windows(&points, me - ms, beat, compound);
                 for g in in_measure {
                     let s = g.start.max(ms);
                     let e = (g.start + g.dur).min(me);
@@ -520,7 +611,8 @@ pub fn layout_track<'a>(project: &Project, track: &'a Track) -> Option<Layout<'a
                         // Marcas de la nota solo en su primer fragmento.
                         let first_piece = offset == 0;
                         let mut articulations = Vec::new();
-                        let (mut dynamic, mut lyric) = (None, None);
+                        let mut dynamic = None;
+                        let mut lyrics: Vec<Option<Syllable>> = Vec::new();
                         let mut slurs = Vec::new();
                         if first_piece {
                             slurs = g
@@ -537,7 +629,15 @@ pub fn layout_track<'a>(project: &Project, track: &'a Track) -> Option<Layout<'a
                                 }
                             }
                             dynamic = g.notes.iter().find_map(|n| n.dynamic);
-                            lyric = g.notes.iter().find_map(|n| n.lyric.clone());
+                            let verses = g.notes.iter().map(|n| n.verse_count()).max().unwrap_or(0);
+                            lyrics = (1..=verses)
+                                .map(|v| {
+                                    g.notes.iter().find_map(|n| n.verse(v)).map(|t| Syllable {
+                                        text: t.to_owned(),
+                                        syllabic: "",
+                                    })
+                                })
+                                .collect();
                         }
                         events.push(LaidEvent {
                             pos: offset + g.start - ms,
@@ -548,8 +648,7 @@ pub fn layout_track<'a>(project: &Project, track: &'a Track) -> Option<Layout<'a
                             notes,
                             articulations,
                             dynamic,
-                            lyric,
-                            syllabic: None,
+                            lyrics,
                             slurs,
                             tuplet: *tuplet,
                         });
@@ -606,7 +705,7 @@ fn push_rests(
     len: u64,
     beat: u64,
     compound: bool,
-    windows: &[(u64, u64)],
+    windows: &[Window],
 ) {
     let mut p = pos;
     for (dur, dots, ticks, tuplet) in decompose_tuplets(pos, len, beat, true, compound, windows) {
@@ -619,8 +718,7 @@ fn push_rests(
             notes: Vec::new(),
             articulations: Vec::new(),
             dynamic: None,
-            lyric: None,
-            syllabic: None,
+            lyrics: Vec::new(),
             slurs: Vec::new(),
             tuplet,
         });
@@ -638,25 +736,33 @@ fn assign_syllables(measures: &mut [LaidMeasure], staff_count: usize) {
             .max()
             .unwrap_or(0);
         for li in 0..layers {
-            let mut continues = false;
+            // Continuación de palabra por estrofa.
+            let mut continues: Vec<bool> = Vec::new();
             for m in measures.iter_mut() {
                 let Some(layer) = m.staves.get_mut(s).and_then(|l| l.get_mut(li)) else {
                     continue;
                 };
                 for e in &mut layer.events {
-                    let Some(text) = e.lyric.take() else {
-                        continue;
-                    };
-                    let word = text.trim_end_matches('-');
-                    let hyphen = word.len() < text.len() && !word.is_empty();
-                    e.syllabic = Some(match (continues, hyphen) {
-                        (false, false) => "single",
-                        (false, true) => "begin",
-                        (true, true) => "middle",
-                        (true, false) => "end",
-                    });
-                    e.lyric = Some(if hyphen { word.to_owned() } else { text });
-                    continues = hyphen;
+                    if continues.len() < e.lyrics.len() {
+                        continues.resize(e.lyrics.len(), false);
+                    }
+                    for (v, slot) in e.lyrics.iter_mut().enumerate() {
+                        let Some(syl) = slot else {
+                            continue;
+                        };
+                        let word = syl.text.trim_end_matches('-');
+                        let hyphen = word.len() < syl.text.len() && !word.is_empty();
+                        syl.syllabic = match (continues[v], hyphen) {
+                            (false, false) => "single",
+                            (false, true) => "begin",
+                            (true, true) => "middle",
+                            (true, false) => "end",
+                        };
+                        if hyphen {
+                            syl.text = word.to_owned();
+                        }
+                        continues[v] = hyphen;
+                    }
                 }
             }
         }
@@ -790,8 +896,8 @@ pub fn render_track(project: &Project, track: &Track) -> Option<ScoreRender> {
                 }
                 for (ei, e) in layer.events.iter().enumerate() {
                     let prev_tuplet = ei.checked_sub(1).and_then(|i| layer.events[i].tuplet);
-                    if e.tuplet.is_some() && e.tuplet != prev_tuplet {
-                        mei.push_str(r#"<tuplet num="3" numbase="2">"#);
+                    if let Some(t) = e.tuplet.filter(|t| Some(*t) != prev_tuplet) {
+                        let _ = write!(mei, r#"<tuplet num="{}" numbase="{}">"#, t.num, t.numbase);
                     }
                     if e.beam == Some(BeamRole::Begin) {
                         mei.push_str("<beam>");
@@ -894,17 +1000,19 @@ fn write_mei_event(mei: &mut String, e: &LaidEvent) {
             children.push_str(&artic_xml);
         }
         if i == 0 {
-            if let Some(l) = &e.lyric {
-                let attrs = match e.syllabic {
-                    Some("begin") => r#" wordpos="i" con="d""#,
-                    Some("middle") => r#" wordpos="m" con="d""#,
-                    Some("end") => r#" wordpos="t""#,
+            for (v, syl) in e.lyrics.iter().enumerate() {
+                let Some(syl) = syl else { continue };
+                let attrs = match syl.syllabic {
+                    "begin" => r#" wordpos="i" con="d""#,
+                    "middle" => r#" wordpos="m" con="d""#,
+                    "end" => r#" wordpos="t""#,
                     _ => "",
                 };
                 let _ = write!(
                     children,
-                    r#"<verse n="1"><syl{attrs}>{}</syl></verse>"#,
-                    xml_escape(l)
+                    r#"<verse n="{}"><syl{attrs}>{}</syl></verse>"#,
+                    v + 1,
+                    xml_escape(&syl.text)
                 );
             }
         }

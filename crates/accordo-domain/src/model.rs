@@ -312,6 +312,9 @@ pub struct NoteEvent {
     /// con la sílaba siguiente.
     #[serde(default)]
     pub lyric: Option<String>,
+    /// Sílabas de las estrofas 2, 3…; una cadena vacía es «sin sílaba».
+    #[serde(default)]
+    pub more_verses: Vec<String>,
     /// Ligadura de expresión desde esta nota hasta la nota indicada (de la misma parte).
     #[serde(default)]
     pub slur_to: Option<Uuid>,
@@ -391,6 +394,24 @@ impl Dynamic {
 }
 
 impl NoteEvent {
+    /// Sílaba de la estrofa `n` (desde 1), si la hay.
+    pub fn verse(&self, n: usize) -> Option<&str> {
+        match n {
+            0 => None,
+            1 => self.lyric.as_deref(),
+            _ => self.more_verses.get(n - 2).map(String::as_str),
+        }
+        .filter(|t| !t.is_empty())
+    }
+
+    /// Número de estrofas con sílaba en esta nota (la mayor estrofa usada).
+    pub fn verse_count(&self) -> usize {
+        (1..=self.more_verses.len() + 1)
+            .rev()
+            .find(|&n| self.verse(n).is_some())
+            .unwrap_or(0)
+    }
+
     pub fn new(start: Tick, duration: Tick, pitch: SpelledPitch) -> Result<Self, DomainError> {
         if duration.0 == 0 {
             return Err(DomainError::ZeroDuration);
@@ -409,6 +430,7 @@ impl NoteEvent {
             articulations: Vec::new(),
             dynamic: None,
             lyric: None,
+            more_verses: Vec::new(),
             slur_to: None,
         })
     }
