@@ -9,12 +9,14 @@ fn rich_project() -> Project {
         name: "Autor original".into(),
         role: Role::Composer,
         declared_by_user: true,
+        locked: false,
     });
     p.contributors.push(Contributor {
         id: Uuid::new_v4(),
         name: "Usuario".into(),
         role: Role::Arranger,
         declared_by_user: true,
+        locked: false,
     });
     p.rights.push(RightsRecord {
         id: Uuid::new_v4(),
@@ -26,6 +28,7 @@ fn rich_project() -> Project {
         attribution: Some("Autor original".into()),
         source: Some("https://example.org/obra".into()),
         notes: None,
+        locked: false,
     });
     p.tempo.set(Tick::quarters(16), 96.5).unwrap();
     p.meter.set(4, TimeSignature::new(6, 8).unwrap());
@@ -344,6 +347,8 @@ fn migrates_v1_projects() {
              ALTER TABLE note_event DROP COLUMN lyric;
              ALTER TABLE note_event DROP COLUMN slur_to;
              ALTER TABLE note_event DROP COLUMN more_verses;
+             ALTER TABLE contributor DROP COLUMN locked;
+             ALTER TABLE rights_record DROP COLUMN locked;
              PRAGMA user_version = 1;",
         )
         .unwrap();

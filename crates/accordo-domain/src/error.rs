@@ -52,6 +52,10 @@ pub enum DomainError {
     ClipNotFound(uuid::Uuid),
     #[error("clip {0} already exists")]
     DuplicateClip(uuid::Uuid),
+    #[error("the owner of a registered work cannot be changed or removed")]
+    OwnerLocked,
+    #[error("an arranger can only be credited when there is an arrangement")]
+    ArrangerWithoutArrangement,
 }
 
 impl DomainError {
@@ -59,6 +63,8 @@ impl DomainError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidTempo(_) => "domain.invalid_tempo",
+            Self::OwnerLocked => "rights.owner_locked",
+            Self::ArrangerWithoutArrangement => "rights.arranger_without_arrangement",
             Self::CannotRemoveInitialTempo => "domain.cannot_remove_initial_tempo",
             Self::TempoChangeNotFound(_) => "domain.tempo_change_not_found",
             Self::InvalidTimeSignature(..) => "domain.invalid_time_signature",

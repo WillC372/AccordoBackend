@@ -581,10 +581,24 @@ pub fn import_musicxml(bytes: &[u8]) -> Result<ImportedScore, InteropError> {
             },
         );
     }
+    let creators: Vec<(String, String)> = root
+        .descendants()
+        .filter(|n| n.has_tag_name("creator"))
+        .filter_map(|n| {
+            let name = n.text()?.trim();
+            (!name.is_empty() && name.len() <= 200).then(|| {
+                (
+                    n.attribute("type").unwrap_or("composer").to_owned(),
+                    name.to_owned(),
+                )
+            })
+        })
+        .collect();
     Ok(ImportedScore {
         tempo,
         meter,
         keys,
         tracks,
+        creators,
     })
 }

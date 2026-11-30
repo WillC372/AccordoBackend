@@ -65,7 +65,8 @@ pub fn write_project(tx: &Transaction<'_>, p: &Project) -> Result<(), StoreError
     )?;
 
     let mut stmt = tx.prepare(
-        "INSERT INTO contributor(id, ord, name, role, declared_by_user) VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO contributor(id, ord, name, role, declared_by_user, locked)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )?;
     for (i, c) in p.contributors.iter().enumerate() {
         stmt.execute(params![
@@ -73,7 +74,8 @@ pub fn write_project(tx: &Transaction<'_>, p: &Project) -> Result<(), StoreError
             i as i64,
             c.name,
             enum_str(&c.role)?,
-            c.declared_by_user
+            c.declared_by_user,
+            c.locked
         ])?;
     }
 
@@ -98,8 +100,8 @@ pub fn write_project(tx: &Transaction<'_>, p: &Project) -> Result<(), StoreError
     }
 
     let mut stmt = tx.prepare(
-        "INSERT INTO rights_record(id, ord, subject, layer, status, attribution, source, notes)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO rights_record(id, ord, subject, layer, status, attribution, source, notes, locked)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )?;
     for (i, r) in p.rights.iter().enumerate() {
         stmt.execute(params![
@@ -110,7 +112,8 @@ pub fn write_project(tx: &Transaction<'_>, p: &Project) -> Result<(), StoreError
             serde_json::to_string(&r.status)?,
             r.attribution,
             r.source,
-            r.notes
+            r.notes,
+            r.locked
         ])?;
     }
 
@@ -257,8 +260,8 @@ pub fn read_project(conn: &Connection) -> Result<Project, StoreError> {
         .ok_or_else(|| StoreError::Corrupt("missing project row".into()))?;
 
     let mut contributors = Vec::new();
-    let mut stmt =
-        conn.prepare("SELECT id, name, role, declared_by_user FROM contributor ORDER BY ord")?;
+    let mut stmt = conn
+        .prepare("SELECT id, name, role, declared_by_user, locked FROM contributor ORDER BY ord")?;
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
         contributors.push(Contributor {
@@ -266,6 +269,7 @@ pub fn read_project(conn: &Connection) -> Result<Project, StoreError> {
             name: r.get(1)?,
             role: parse_enum(&r.get::<_, String>(2)?)?,
             declared_by_user: r.get(3)?,
+            locked: r.get(4)?,
         });
     }
 
@@ -291,7 +295,7 @@ pub fn read_project(conn: &Connection) -> Result<Project, StoreError> {
 
     let mut rights = Vec::new();
     let mut stmt = conn.prepare(
-        "SELECT id, subject, layer, status, attribution, source, notes FROM rights_record ORDER BY ord",
+        "SELECT id, subject, layer, status, attribution, source, notes, locked FROM rights_record ORDER BY ord",
     )?;
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
@@ -303,6 +307,7 @@ pub fn read_project(conn: &Connection) -> Result<Project, StoreError> {
             attribution: r.get(4)?,
             source: r.get(5)?,
             notes: r.get(6)?,
+            locked: r.get(7)?,
         });
     }
 

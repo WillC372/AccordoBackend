@@ -191,6 +191,10 @@ pub struct ProjectView {
     pub missing_media: Vec<Uuid>,
     /// Frecuencia del proyecto: base de las posiciones de los clips.
     pub sample_rate: u32,
+    /// Obra registrada: propietarios bloqueados.
+    pub registered: bool,
+    /// Hay un arreglo (de la persona usuaria o generado por ACCORDO).
+    pub has_arrangement: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -286,6 +290,8 @@ pub struct TranscriptionJob {
     /// Inicio del clip en la línea de tiempo, en segundos.
     offset_seconds: f64,
     source_name: String,
+    source_asset: Uuid,
+    source_track: Uuid,
     track_name: String,
     transcriber: Arc<accordo_ai::transcribe::Transcriber>,
 }
@@ -443,6 +449,47 @@ pub struct RhythmRequest {
     pub bass_instrument: String,
     pub harmony_instrument: String,
     pub percussion_instrument: String,
+}
+
+/// Comandos que fijan el propietario de una obra registrada en material
+/// derivado (`subject`): copias bloqueadas de sus registros de composición y
+/// letra y, si faltan, los créditos bloqueados de compositor o letrista.
+fn owner_commands(
+    project: &Project,
+    from: &[RightsSubject],
+    subject: RightsSubject,
+    note: &str,
+    pending_contributors: &mut Vec<String>,
+) -> Vec<Command> {
+    let mut out = Vec::new();
+    for r in accordo_domain::rights::derived_owner_records(&project.rights, from, subject, note) {
+        let role = if r.layer == RightsLayer::Lyrics {
+            accordo_domain::Role::Lyricist
+        } else {
+            accordo_domain::Role::Composer
+        };
+        if let Some(name) = r.attribution.clone() {
+            let key = format!("{role:?}:{name}");
+            let exists = project
+                .contributors
+                .iter()
+                .any(|c| c.locked && c.role == role && c.name == name);
+            if !exists && !pending_contributors.contains(&key) {
+                pending_contributors.push(key);
+                out.push(Command::AddContributor {
+                    contributor: accordo_domain::Contributor {
+                        id: Uuid::new_v4(),
+                        name,
+                        role,
+                        declared_by_user: false,
+                        locked: true,
+                    },
+                });
+            }
+        }
+        out.push(Command::AddRights { record: r });
+    }
+    out
 }
 
 /// Rejilla de cuantización de la transcripción: semicorchea.
@@ -885,6 +932,8 @@ impl Session {
             rights: p.rights.clone(),
             missing_media: o.pkg.missing_media(p),
             sample_rate: p.sample_rate,
+            registered: accordo_domain::rights::project_is_registered(p),
+            has_arrangement: accordo_domain::rights::project_has_arrangement(p),
         })
     }
 
@@ -983,6 +1032,8 @@ impl Session {
 
     pub fn execute(&mut self, command: Command) -> ApiResult<ProjectView> {
         let o = self.current_mut()?;
+        // Reglas de derechos para lo que pide el usuario (deshacer y rehacer no pasan por aquí).
+        accordo_domain::rights::check_user_command(&o.project, &command)?;
         o.history.execute(&mut o.project, command)?;
         self.sync_audio();
         self.view()
@@ -1086,6 +1137,7 @@ impl Session {
                     attribution: None,
                     source: None,
                     notes: None,
+                    locked: false,
                 }],
                 purpose,
             ));
@@ -1142,6 +1194,7 @@ impl Session {
             attribution: None,
             source: Some(asset.original_name.clone()),
             notes: None,
+            locked: false,
         };
         let index = o.project.tracks.len();
         let sha = asset.sha256.clone();
@@ -1457,11 +1510,18 @@ impl Session {
         track.color = (p.tracks.len() % 8) as u8;
         let track_id = track.id;
         let index = p.tracks.len();
+        let owners = owner_commands(
+            p,
+            &[RightsSubject::Track(melody), RightsSubject::Project],
+            RightsSubject::Track(track_id),
+            "Acompañamiento de una obra registrada: el propietario de la obra no se puede cambiar",
+            &mut Vec::new(),
+        );
         o.history.execute(
             &mut o.project,
             Command::Batch {
                 label: "cmd.accompaniment".into(),
-                commands: vec![
+                commands: owners.into_iter().chain([
                     Command::AddTrack {
                         index,
                         track: Box::new(track),
@@ -1476,10 +1536,10 @@ impl Session {
                             source: None,
                             notes: Some(format!(
                                 "Acompañamiento generado algorítmicamente por ACCORDO a partir de «{melody_name}»; la melodía conserva sus propios derechos"
-                            )),
+                            )), locked: false,
                         },
                     },
-                ],
+                ]).collect(),
             },
         )?;
         self.sync_audio();
@@ -1746,6 +1806,7 @@ impl Session {
                 part,
             ));
         }
+        let mut pending = Vec::new();
         for mut t in new_tracks {
             t.color = (index % 8) as u8;
             let id = t.id;
@@ -1753,6 +1814,13 @@ impl Session {
                 index,
                 track: Box::new(t),
             });
+            commands.extend(owner_commands(
+                p,
+                &[RightsSubject::Track(req.melody), RightsSubject::Project],
+                RightsSubject::Track(id),
+                "Cambio de ritmo de una obra registrada: el propietario de la obra no se puede cambiar",
+                &mut pending,
+            ));
             commands.push(Command::AddRights {
                 record: RightsRecord {
                     id: Uuid::new_v4(),
@@ -1763,7 +1831,7 @@ impl Session {
                     source: None,
                     notes: Some(format!(
                         "Cambio de ritmo ({label}) generado por ACCORDO; la obra original conserva sus derechos"
-                    )),
+                    )), locked: false,
                 },
             });
             index += 1;
@@ -1885,19 +1953,74 @@ impl Session {
             commands.push(Command::SetKey { change: *c });
         }
         let base = p.tracks.len();
+        // Autores declarados en el archivo: la obra queda registrada con su
+        // propietario bloqueado (el estado de derechos lo clasifica el usuario).
+        let owner = |kind: &str| {
+            imported
+                .creators
+                .iter()
+                .filter(|(t, _)| t == kind)
+                .map(|(_, n)| n.clone())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let (composer, lyricist) = (owner("composer"), owner("lyricist"));
+        for (name, role) in [
+            (&composer, accordo_domain::Role::Composer),
+            (&lyricist, accordo_domain::Role::Lyricist),
+        ] {
+            if !name.is_empty()
+                && !p
+                    .contributors
+                    .iter()
+                    .any(|c| c.locked && c.role == role && &c.name == name)
+            {
+                commands.push(Command::AddContributor {
+                    contributor: accordo_domain::Contributor {
+                        id: Uuid::new_v4(),
+                        name: name.clone(),
+                        role,
+                        declared_by_user: false,
+                        locked: true,
+                    },
+                });
+            }
+        }
         for (i, mut t) in imported.tracks.into_iter().enumerate() {
             t.color = ((base + i) % 8) as u8;
+            let registered = !composer.is_empty();
             commands.push(Command::AddRights {
                 record: RightsRecord {
                     id: Uuid::new_v4(),
                     subject: RightsSubject::Track(t.id),
                     layer: RightsLayer::Composition,
                     status: RightsStatus::Unknown,
-                    attribution: None,
+                    attribution: registered.then(|| composer.clone()),
                     source: source.clone(),
-                    notes: None,
+                    notes: registered.then(|| {
+                        "Autor declarado en el archivo importado: el propietario no se puede cambiar"
+                            .to_owned()
+                    }),
+                    locked: registered,
                 },
             });
+            if !lyricist.is_empty() {
+                commands.push(Command::AddRights {
+                    record: RightsRecord {
+                        id: Uuid::new_v4(),
+                        subject: RightsSubject::Track(t.id),
+                        layer: RightsLayer::Lyrics,
+                        status: RightsStatus::Unknown,
+                        attribution: Some(lyricist.clone()),
+                        source: source.clone(),
+                        notes: Some(
+                            "Letrista declarado en el archivo importado: el propietario no se puede cambiar"
+                                .to_owned(),
+                        ),
+                        locked: true,
+                    },
+                });
+            }
             commands.push(Command::AddTrack {
                 index: base + i,
                 track: Box::new(t),
@@ -1986,6 +2109,8 @@ impl Session {
             audio,
             offset_seconds,
             source_name: asset.original_name,
+            source_asset: asset.id,
+            source_track: track,
             track_name,
             transcriber,
         })
@@ -2079,6 +2204,8 @@ impl Session {
                             "Separado con Spleeter de «{}»",
                             job.source.original_name
                         )),
+                        // El propietario de una obra registrada queda fijo.
+                        locked: r.locked || accordo_domain::rights::is_registered_source(r),
                         ..r.clone()
                     },
                 });
@@ -2153,30 +2280,49 @@ impl Session {
         track.color = (o.project.tracks.len() % 8) as u8;
         let track_id = track.id;
         let index = o.project.tracks.len();
+        // Obra registrada: el propietario pasa bloqueado a la partitura.
+        let mut owners = owner_commands(
+            &o.project,
+            &[
+                RightsSubject::Asset(job.source_asset),
+                RightsSubject::Track(job.source_track),
+                RightsSubject::Project,
+            ],
+            RightsSubject::Track(track_id),
+            &format!(
+                "Transcrito automáticamente (Basic Pitch) de «{}», obra registrada: el propietario no se puede cambiar",
+                job.source_name
+            ),
+            &mut Vec::new(),
+        );
+        let mut commands = vec![Command::AddTrack {
+            index,
+            track: Box::new(track),
+        }];
+        if owners.is_empty() {
+            commands.push(Command::AddRights {
+                record: RightsRecord {
+                    id: Uuid::new_v4(),
+                    subject: RightsSubject::Track(track_id),
+                    layer: RightsLayer::Composition,
+                    status: RightsStatus::Unknown,
+                    attribution: None,
+                    source: Some(job.source_name.clone()),
+                    notes: Some(format!(
+                        "Transcrito automáticamente (Basic Pitch) de «{}»",
+                        job.source_name
+                    )),
+                    locked: false,
+                },
+            });
+        } else {
+            commands.append(&mut owners);
+        }
         o.history.execute(
             &mut o.project,
             Command::Batch {
                 label: "cmd.transcribe".into(),
-                commands: vec![
-                    Command::AddRights {
-                        record: RightsRecord {
-                            id: Uuid::new_v4(),
-                            subject: RightsSubject::Track(track_id),
-                            layer: RightsLayer::Composition,
-                            status: RightsStatus::Unknown,
-                            attribution: None,
-                            source: Some(job.source_name.clone()),
-                            notes: Some(format!(
-                                "Transcrito automáticamente (Basic Pitch) de «{}»",
-                                job.source_name
-                            )),
-                        },
-                    },
-                    Command::AddTrack {
-                        index,
-                        track: Box::new(track),
-                    },
-                ],
+                commands,
             },
         )?;
         self.sync_audio();
@@ -2540,6 +2686,7 @@ impl Session {
             attribution: None,
             source: Some(format!("Grabación con {device}")),
             notes: None,
+            locked: false,
         };
         let index = o.project.tracks.len();
         let sha = asset.sha256.clone();
@@ -3292,6 +3439,223 @@ mod tests {
                 .code,
             "style.too_short"
         );
+    }
+
+    #[test]
+    fn registered_songs_keep_their_owner_and_arranger_needs_an_arrangement() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Obra registrada").unwrap();
+        let wav = dir.path().join("La Guaneña.wav");
+        write_melody(
+            &wav,
+            44_100,
+            &[(0.5, 0.48, 69), (1.0, 0.48, 71), (1.5, 0.9, 72)],
+            3.0,
+        );
+        let v = s.import_audio(&wav).unwrap();
+        let (track, clip, asset) = (
+            v.tracks[0].id,
+            v.tracks[0].clips[0].id,
+            v.tracks[0].clips[0].asset_id,
+        );
+        assert!(!v.registered);
+        // El usuario declara la obra registrada (autor conocido) para la grabación.
+        let source = RightsRecord {
+            id: Uuid::new_v4(),
+            subject: RightsSubject::Asset(asset),
+            layer: RightsLayer::Composition,
+            status: RightsStatus::Protected { permission: None },
+            attribution: Some("Autor Registrado".into()),
+            source: None,
+            notes: None,
+            locked: false,
+        };
+        s.execute(Command::AddRights {
+            record: source.clone(),
+        })
+        .unwrap();
+        // Pasarla a partitura: el propietario queda bloqueado en la pista nueva.
+        let job = s.prepare_transcription(track, clip).unwrap();
+        let detected = job
+            .run(&transcription_options("strings.violin", true, true).unwrap())
+            .unwrap();
+        let r = s
+            .apply_transcription(&job, &detected, "strings.violin")
+            .unwrap();
+        let v = r.project;
+        assert!(v.registered && !v.has_arrangement);
+        let new = r.track_id.unwrap();
+        let locked = v
+            .rights
+            .iter()
+            .find(|x| x.locked && x.subject == RightsSubject::Track(new))
+            .unwrap()
+            .clone();
+        assert_eq!(locked.attribution.as_deref(), Some("Autor Registrado"));
+        let owner = v.contributors.iter().find(|c| c.locked).unwrap().clone();
+        assert_eq!(
+            (owner.name.as_str(), owner.role),
+            ("Autor Registrado", accordo_domain::Role::Composer)
+        );
+
+        // No se puede cambiar ni quitar al propietario.
+        let code = |r: ApiResult<ProjectView>| r.unwrap_err().code;
+        let renamed = RightsRecord {
+            attribution: Some("Otra persona".into()),
+            ..locked.clone()
+        };
+        assert_eq!(
+            code(s.execute(Command::UpdateRights { record: renamed })),
+            "rights.owner_locked"
+        );
+        assert_eq!(
+            code(s.execute(Command::RemoveRights { id: locked.id })),
+            "rights.owner_locked"
+        );
+        assert_eq!(
+            code(s.execute(Command::RemoveContributor { id: owner.id })),
+            "rights.owner_locked"
+        );
+        let composer = accordo_domain::Contributor {
+            id: Uuid::new_v4(),
+            name: "Yo".into(),
+            role: accordo_domain::Role::Composer,
+            declared_by_user: true,
+            locked: false,
+        };
+        assert_eq!(
+            code(s.execute(Command::AddContributor {
+                contributor: composer
+            })),
+            "rights.owner_locked"
+        );
+        // Tampoco dentro de un lote.
+        let batch = Command::Batch {
+            label: "x".into(),
+            commands: vec![
+                Command::SetTitle {
+                    title: "Nuevo".into(),
+                },
+                Command::RemoveRights { id: locked.id },
+            ],
+        };
+        assert_eq!(code(s.execute(batch)), "rights.owner_locked");
+        // El estado sí se puede cambiar (p. ej. al obtener un permiso).
+        let licensed = RightsRecord {
+            status: RightsStatus::Protected {
+                permission: Some("Licencia de sincronización".into()),
+            },
+            ..locked.clone()
+        };
+        s.execute(Command::UpdateRights { record: licensed })
+            .unwrap();
+
+        // Arreglista: solo si hay arreglo.
+        let arranger = || accordo_domain::Contributor {
+            id: Uuid::new_v4(),
+            name: "Yo".into(),
+            role: accordo_domain::Role::Arranger,
+            declared_by_user: true,
+            locked: false,
+        };
+        assert_eq!(
+            code(s.execute(Command::AddContributor {
+                contributor: arranger()
+            })),
+            "rights.arranger_without_arrangement"
+        );
+        let picks: Vec<ChordPick> = s
+            .suggest_chords(new, 1)
+            .unwrap()
+            .chords
+            .iter()
+            .map(|c| ChordPick {
+                start: c.start.0,
+                end: c.end.0,
+                degree: c.degree,
+            })
+            .collect();
+        let v = s
+            .apply_accompaniment(
+                new,
+                &picks,
+                "strings.guitar",
+                accordo_analysis::harmony::Style::Sustained,
+            )
+            .unwrap();
+        assert!(v.has_arrangement);
+        // El acompañamiento también lleva al propietario bloqueado.
+        let acc = v.tracks.last().unwrap().id;
+        assert!(
+            v.rights
+                .iter()
+                .any(|x| x.locked && x.subject == RightsSubject::Track(acc))
+        );
+        s.execute(Command::AddContributor {
+            contributor: arranger(),
+        })
+        .unwrap();
+        // Deshacer sigue funcionando aunque los registros estén bloqueados.
+        for _ in 0..4 {
+            s.undo().unwrap();
+        }
+        let v = s.view().unwrap();
+        assert!(!v.registered);
+    }
+
+    #[test]
+    fn own_songs_have_no_owner_restrictions() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Mía").unwrap();
+        let c = accordo_domain::Contributor {
+            id: Uuid::new_v4(),
+            name: "Yo".into(),
+            role: accordo_domain::Role::Arranger,
+            declared_by_user: true,
+            locked: false,
+        };
+        s.execute(Command::AddContributor {
+            contributor: c.clone(),
+        })
+        .unwrap();
+        s.execute(Command::RemoveContributor { id: c.id }).unwrap();
+        let composer = accordo_domain::Contributor {
+            role: accordo_domain::Role::Composer,
+            id: Uuid::new_v4(),
+            ..c
+        };
+        s.execute(Command::AddContributor {
+            contributor: composer,
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn musicxml_authors_become_locked_owners() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Importada").unwrap();
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0"><identification><creator type="composer">Compositora X</creator><creator type="lyricist">Letrista Y</creator></identification>
+<part-list><score-part id="P1"><part-name>Violín</part-name></score-part></part-list>
+<part id="P1"><measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+<note><pitch><step>A</step><octave>4</octave></pitch><duration>4</duration><type>whole</type></note></measure></part></score-partwise>"#;
+        let path = dir.path().join("obra.musicxml");
+        std::fs::write(&path, xml).unwrap();
+        let v = s.import_score(&path).unwrap();
+        assert!(v.registered);
+        let names: Vec<(&str, accordo_domain::Role, bool)> = v
+            .contributors
+            .iter()
+            .map(|c| (c.name.as_str(), c.role, c.locked))
+            .collect();
+        assert!(names.contains(&("Compositora X", accordo_domain::Role::Composer, true)));
+        assert!(names.contains(&("Letrista Y", accordo_domain::Role::Lyricist, true)));
+        let lyr = v
+            .rights
+            .iter()
+            .find(|r| r.layer == RightsLayer::Lyrics)
+            .unwrap();
+        assert!(lyr.locked && lyr.attribution.as_deref() == Some("Letrista Y"));
     }
 
     #[test]

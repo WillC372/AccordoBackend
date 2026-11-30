@@ -195,6 +195,8 @@ pub struct ImportedScore {
     pub meter: Vec<MeterChange>,
     pub keys: Vec<KeyChange>,
     pub tracks: Vec<Track>,
+    /// Autores declarados en el archivo: («composer», «lyricist»…, nombre).
+    pub creators: Vec<(String, String)>,
 }
 
 /// Instrumento del catálogo para un programa General MIDI.
@@ -418,6 +420,7 @@ pub fn import_midi(bytes: &[u8]) -> Result<ImportedScore, InteropError> {
         meter,
         keys: key_changes,
         tracks,
+        creators: Vec::new(),
     })
 }
 

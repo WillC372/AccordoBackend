@@ -809,6 +809,7 @@ mod tests {
             attribution: None,
             source: None,
             notes: None,
+            locked: false,
         };
         let mut h = History::new();
         h.execute(

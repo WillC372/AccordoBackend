@@ -8,7 +8,7 @@ use rusqlite::Connection;
 use crate::StoreError;
 
 /// Versión de esquema que produce este código.
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 
 const MIGRATIONS: &[&str] = &[
     // v1
@@ -136,6 +136,11 @@ const MIGRATIONS: &[&str] = &[
     // v4: estrofas adicionales de la letra.
     r#"
     ALTER TABLE note_event ADD COLUMN more_verses TEXT NOT NULL DEFAULT '[]';
+    "#,
+    // v5: propietarios bloqueados de obras registradas.
+    r#"
+    ALTER TABLE contributor ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE rights_record ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;
     "#,
 ];
 
