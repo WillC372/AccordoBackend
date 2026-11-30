@@ -257,6 +257,70 @@ fn apply_accompaniment(
 }
 
 #[tauri::command]
+fn list_patterns(state: State<'_, Shared>) -> ApiResult<Vec<accordo_style::RhythmPattern>> {
+    Ok(lock(&state)?.list_patterns())
+}
+
+#[tauri::command]
+fn save_pattern(state: State<'_, Shared>, pattern: accordo_style::RhythmPattern) -> ApiResult<()> {
+    lock(&state)?.save_pattern(&pattern)
+}
+
+#[tauri::command]
+fn delete_pattern(state: State<'_, Shared>, id: Uuid) -> ApiResult<()> {
+    lock(&state)?.delete_pattern(id)
+}
+
+#[tauri::command]
+fn import_pattern(
+    state: State<'_, Shared>,
+    path: PathBuf,
+) -> ApiResult<accordo_style::RhythmPattern> {
+    lock(&state)?.import_pattern(&path)
+}
+
+#[tauri::command]
+fn export_pattern(state: State<'_, Shared>, id: Uuid, path: PathBuf) -> ApiResult<()> {
+    lock(&state)?.export_pattern(id, &path)
+}
+
+/// Aprende un patrón de ritmo desde un clip (separación y transcripción en
+/// un hilo aparte). No lo guarda: la interfaz lo muestra para revisarlo.
+#[tauri::command]
+async fn learn_pattern(
+    state: State<'_, Shared>,
+    track_id: Uuid,
+    clip_id: Uuid,
+    name: String,
+    genre: String,
+    pattern_bars: u8,
+    threshold: f32,
+) -> ApiResult<session::LearnResult> {
+    let job = lock(&state)?.prepare_learning(
+        track_id,
+        clip_id,
+        &name,
+        &genre,
+        pattern_bars,
+        threshold,
+    )?;
+    tauri::async_runtime::spawn_blocking(move || job.run())
+        .await
+        .map_err(|e| ApiError {
+            code: "ai.model".into(),
+            message: e.to_string(),
+        })?
+}
+
+#[tauri::command]
+fn convert_rhythm(
+    state: State<'_, Shared>,
+    request: session::RhythmRequest,
+) -> ApiResult<ProjectView> {
+    lock(&state)?.convert_rhythm(&request)
+}
+
+#[tauri::command]
 fn practice_report(
     state: State<'_, Shared>,
     track_id: Uuid,
@@ -404,6 +468,13 @@ pub fn run() {
             add_instrument_track,
             score_view,
             practice_report,
+            list_patterns,
+            save_pattern,
+            delete_pattern,
+            import_pattern,
+            export_pattern,
+            learn_pattern,
+            convert_rhythm,
             suggest_chords,
             apply_accompaniment,
             transcribe_clip,

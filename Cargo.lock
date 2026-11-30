@@ -49,6 +49,7 @@ dependencies = [
  "accordo-interop",
  "accordo-notation",
  "accordo-store",
+ "accordo-style",
  "hound",
  "serde",
  "serde_json",
