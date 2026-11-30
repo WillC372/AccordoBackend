@@ -1718,6 +1718,11 @@ impl Session {
             .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
             .filter_map(|e| fs::read(e.path()).ok())
             .filter_map(|b| serde_json::from_slice::<accordo_style::RhythmPattern>(&b).ok())
+            .filter(|p| !accordo_style::drafts::RETIRED.contains(&p.id))
+            .map(|mut p| {
+                p.forget_unknown_genre();
+                p
+            })
             .filter(|p| p.validate().is_ok())
             .collect();
         out.sort_by(|a, b| {
@@ -1744,6 +1749,10 @@ impl Session {
     /// Añade a la biblioteca los borradores (sin validar) de los ritmos del
     /// catálogo. Un borrador que ya está, aunque se haya editado, se conserva.
     pub fn install_drafts(&self) -> ApiResult<DraftsInstalled> {
+        // Los borradores de ritmos quitados del catálogo se borran.
+        for id in accordo_style::drafts::RETIRED {
+            self.delete_pattern(*id)?;
+        }
         let existing: Vec<Uuid> = self.list_patterns().iter().map(|p| p.id).collect();
         let mut out = DraftsInstalled {
             added: Vec::new(),
@@ -1785,6 +1794,7 @@ impl Session {
         }
         let mut p: accordo_style::RhythmPattern = serde_json::from_slice(&bytes)
             .map_err(|e| ApiError::new("style.invalid_pattern", e.to_string()))?;
+        p.forget_unknown_genre();
         if self.list_patterns().iter().any(|q| q.id == p.id) {
             p.id = Uuid::new_v4();
         }
@@ -3930,25 +3940,44 @@ mod tests {
         assert_eq!(s.list_patterns().len(), 2);
         s.delete_pattern(a.id).unwrap();
         assert_eq!(s.list_patterns(), vec![copy]);
-        // Catálogo: una plantilla de pasillo validada.
+        // Catálogo: una plantilla de albazo validada.
         let mut p = test_pattern(
             "Base",
-            "Pasillo",
-            accordo_domain::TimeSignature::new(3, 4).unwrap(),
+            "Albazo",
+            accordo_domain::TimeSignature::new(6, 8).unwrap(),
         );
-        assert_eq!(p.genre_id.as_deref(), Some("pasillo"));
+        assert_eq!(p.genre_id.as_deref(), Some("albazo"));
         p.validated = true;
         s.save_pattern(&p).unwrap();
         let g = s.list_genres();
-        let pasillo = g.iter().find(|g| g.genre.id == "pasillo").unwrap();
-        assert_eq!((pasillo.patterns, pasillo.validated), (1, 1));
-        assert!(pasillo.family_lead.contains(&"andean.requinto".to_string()));
-        let json = serde_json::to_value(pasillo).unwrap();
-        assert_eq!(json["meters"][0], serde_json::json!([3, 4]));
+        let albazo = g.iter().find(|g| g.genre.id == "albazo").unwrap();
+        assert_eq!((albazo.patterns, albazo.validated), (1, 1));
+        assert!(albazo.family_lead.contains(&"andean.requinto".to_string()));
+        let json = serde_json::to_value(albazo).unwrap();
+        assert_eq!(json["meters"][0], serde_json::json!([6, 8]));
         assert_eq!(json["family"], "andean_mestizo");
         let mut bad = p.clone();
         bad.genre_id = Some("inventado".into());
         assert!(s.save_pattern(&bad).is_err());
+        // Una plantilla guardada de un ritmo que se quitó del catálogo no se
+        // pierde: queda sin ritmo asociado.
+        let mut old = p.clone();
+        old.id = Uuid::new_v4();
+        old.genre = "Pasillo".into();
+        let mut json = serde_json::to_value(&old).unwrap();
+        json["genre_id"] = serde_json::json!("pasillo");
+        fs::write(
+            s.patterns_dir().join(format!("{}.json", old.id)),
+            serde_json::to_vec(&json).unwrap(),
+        )
+        .unwrap();
+        let kept = s
+            .list_patterns()
+            .into_iter()
+            .find(|q| q.id == old.id)
+            .unwrap();
+        assert_eq!(kept.genre, "Pasillo");
+        assert_eq!(kept.genre_id, None);
     }
 
     #[test]
@@ -4107,32 +4136,52 @@ mod tests {
         );
     }
 
+    /// Escribe a mano un borrador retirado en la biblioteca y devuelve su ruta.
+    fn dir_pattern(s: &Session, id: Uuid) -> PathBuf {
+        let mut p = test_pattern(
+            "Borrador ACCORDO",
+            "Pasillo",
+            accordo_domain::TimeSignature::new(3, 4).unwrap(),
+        );
+        p.id = id;
+        let path = s.patterns_dir().join(format!("{id}.json"));
+        fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
+        assert!(s.list_patterns().iter().all(|q| q.id != id), "oculto");
+        path
+    }
+
     #[test]
     fn installs_unvalidated_drafts_without_overwriting_edits() {
         let (_dir, s) = session();
         let r = s.install_drafts().unwrap();
-        assert_eq!(r.added.len(), 13);
+        assert_eq!(r.added.len(), 10);
         assert!(r.kept.is_empty());
-        assert_eq!(r.without[0].0, "Chicha tonada");
+        assert_eq!(r.without[0].0, "Chicha");
+        assert_eq!(r.without[1].0, "Tonada");
         let lib = s.list_patterns();
-        assert_eq!(lib.len(), 13);
+        assert_eq!(lib.len(), 10);
         assert!(lib.iter().all(|p| !p.validated && p.genre_id.is_some()));
         // Un borrador editado se conserva al volver a instalarlos.
-        let mut edited = lib.iter().find(|p| p.genre == "Pasillo").unwrap().clone();
+        let mut edited = lib.iter().find(|p| p.genre == "Albazo").unwrap().clone();
         edited.notes = "Revisado por mí".into();
         s.save_pattern(&edited).unwrap();
         let r = s.install_drafts().unwrap();
         assert!(r.added.is_empty());
-        assert_eq!(r.kept.len(), 13);
+        assert_eq!(r.kept.len(), 10);
         let lib = s.list_patterns();
-        assert_eq!(lib.len(), 13);
+        assert_eq!(lib.len(), 10);
         assert_eq!(
             lib.iter().find(|p| p.id == edited.id).unwrap().notes,
             "Revisado por mí"
         );
         // Uno borrado vuelve.
         s.delete_pattern(edited.id).unwrap();
-        assert_eq!(s.install_drafts().unwrap().added, vec!["Pasillo"]);
+        assert_eq!(s.install_drafts().unwrap().added, vec!["Albazo"]);
+        // Un borrador retirado (pasillo) que quedó en la biblioteca se borra.
+        let retired = dir_pattern(&s, accordo_style::drafts::RETIRED[0]);
+        assert!(retired.exists());
+        s.install_drafts().unwrap();
+        assert!(!retired.exists());
     }
 
     #[test]
@@ -4415,10 +4464,11 @@ mod tests {
     fn second_voice_and_auto_arrangement_explain_their_choices() {
         let (dir, mut s) = session();
         s.create_project(dir.path(), "Arreglo").unwrap();
-        let three = accordo_domain::TimeSignature::new(3, 4).unwrap();
+        // 6/8 tiene la misma duración de compás que 3/4 (2880 tics).
+        let six = accordo_domain::TimeSignature::new(6, 8).unwrap();
         s.execute(Command::SetMeter {
             bar: 0,
-            signature: three,
+            signature: six,
         })
         .unwrap();
         s.execute(Command::SetKey {
@@ -4462,8 +4512,8 @@ mod tests {
         );
         assert_eq!(r.project.undo_label.as_deref(), Some("cmd.second_voice"));
         s.undo().unwrap();
-        // Arreglo automático de pasillo: requinto, guitarra con bordones y sin percusión.
-        let mut pat = test_pattern("Base", "Pasillo", three);
+        // Arreglo automático de albazo: requinto, guitarra con bordones y sin percusión.
+        let mut pat = test_pattern("Base", "Albazo", six);
         pat.percussion.clear();
         s.save_pattern(&pat).unwrap();
         let r = s
@@ -4474,7 +4524,7 @@ mod tests {
             })
             .unwrap();
         let text = r.report.join("\n");
-        assert!(text.contains("tu descripción de «Pasillo»"), "{text}");
+        assert!(text.contains("tu descripción de «Albazo»"), "{text}");
         assert!(text.contains("no está validada"), "{text}");
         assert!(text.contains("La melodía la toca Requinto"), "{text}");
         assert!(text.contains("bordones"), "{text}");

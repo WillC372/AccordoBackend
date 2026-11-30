@@ -120,6 +120,18 @@ impl RhythmPattern {
         }
     }
 
+    /// Si el ritmo asociado ya no está en el catálogo (se quitó), la
+    /// plantilla se conserva sin ritmo asociado en lugar de perderse.
+    pub fn forget_unknown_genre(&mut self) {
+        if self
+            .genre_id
+            .as_deref()
+            .is_some_and(|id| crate::genres::genre(id).is_none())
+        {
+            self.genre_id = None;
+        }
+    }
+
     pub fn bar_ticks(&self) -> u64 {
         self.meter.bar_ticks()
     }

@@ -459,7 +459,7 @@ pub static CATALOG: &[InstrumentDef] = &[
         84,
         62,
         false,
-        "Sonido General MIDI de metales sintéticos (tecnomerengue, tecnocumbia)."
+        "Sonido General MIDI de metales sintéticos (fusiones electrónicas, p. ej. tecnocumbia)."
     ),
     inst!(
         "strings.electric_guitar",

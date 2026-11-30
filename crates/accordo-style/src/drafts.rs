@@ -15,10 +15,24 @@ use uuid::Uuid;
 use crate::{BassDegree, BassHit, ChordHit, DrumHit, RhythmPattern};
 
 /// Ritmos del catálogo sin borrador y el motivo.
-pub const WITHOUT_DRAFT: &[(&str, &str)] = &[(
-    "chicha_tonada",
-    "Tu descripción no indica el compás y la mezcla es ambigua (la tonada suele ir en 6/8 y la chicha en 2/4): dime cuál usar o apréndelo de una grabación.",
-)];
+pub const WITHOUT_DRAFT: &[(&str, &str)] = &[
+    (
+        "chicha",
+        "Tu descripción es melódica (escala pentatónica, terceras paralelas, ostinatos) y no indica el compás ni el patrón rítmico: se aprenderá de tu grabación.",
+    ),
+    (
+        "tonada",
+        "Tu descripción es melódica (escala diatónica, ámbito de una octava, unísonos y segundas) y no indica el compás ni el patrón rítmico: se aprenderá de tu grabación.",
+    ),
+];
+
+/// Borradores de ritmos que se quitaron del catálogo (pasillo, bambuco viejo,
+/// tecnomerengue): se borran de la biblioteca.
+pub const RETIRED: &[Uuid] = &[draft_id(3), draft_id(7), draft_id(11)];
+
+const fn draft_id(n: u128) -> Uuid {
+    Uuid::from_u128(0x0acc_0d0a_0000_4000_8000_0000_0000_0000 | n)
+}
 
 // Sonidos General MIDI usados.
 const KICK: u8 = 36;
@@ -79,16 +93,6 @@ const DRAFTS: &[Draft] = &[
         assumptions: "figura de corchea y dos semicorcheas en cada pulso para el rasgueo; bombo fuerte en el 1, más suave en el 2 y un golpe en el contratiempo del 2.",
     },
     Draft {
-        n: 3,
-        genre_id: "pasillo",
-        meter: (3, 4),
-        bass: &[(0, Root), (1920, Fifth)],
-        harmony: &[(960, 85), (1440, 70), (1920, 80)],
-        drums: &[],
-        from_description: "compás ternario 3/4 derivado del vals, guitarras y requintos (sin percusión).",
-        assumptions: "acompañamiento de guitarra tipo vals con bajo en el 1 y en el 3, y acordes en el 2, su contratiempo y el 3. El pasillo suele desplazar acentos respecto al vals y varía mucho entre el lento y el fiestero: es el borrador más incierto.",
-    },
-    Draft {
         n: 4,
         genre_id: "pasacalle",
         meter: (2, 4),
@@ -134,30 +138,6 @@ const DRAFTS: &[Draft] = &[
         assumptions: "lo «picado y saltado» como corchea con puntillo, semicorchea y corchea en cada pulso, para distinguirlo del albazo.",
     },
     Draft {
-        n: 7,
-        genre_id: "bambuco_viejo",
-        meter: (6, 8),
-        bass: &[],
-        harmony: &[],
-        drums: &[
-            (0, KICK, 110),
-            (960, KICK, 90),
-            (1920, KICK, 90),
-            (0, LOW_CONGA, 90),
-            (1440, LOW_CONGA, 100),
-            (480, HIGH_CONGA, 70),
-            (1920, HIGH_CONGA, 70),
-            (0, SHAKER, 90),
-            (480, SHAKER, 60),
-            (960, SHAKER, 60),
-            (1440, SHAKER, 90),
-            (1920, SHAKER, 60),
-            (2400, SHAKER, 60),
-        ],
-        from_description: "estructura polirrítmica en 6/8 con marimba de chonta, bombo golpeador, cununos y guasás.",
-        assumptions: "la polirritmia como tres contra dos: el bombo golpeador en negras (sensación de 3/4) y los cununos en negras con puntillo (6/8); guasá en corcheas con acento en los pulsos. La marimba es la voz líder: no hay capa de acorde ni de bajo. Sonidos: bombo → bombo GM, cununos → congas, guasá → shaker.",
-    },
-    Draft {
         n: 8,
         genre_id: "currulao",
         meter: (6, 8),
@@ -188,7 +168,7 @@ const DRAFTS: &[Draft] = &[
             (2640, SHAKER, 50),
         ],
         from_description: "6/8 intenso e hipnótico, diálogo de marimba y tambores (bombo golpeador y arrullador, cununos, guasá).",
-        assumptions: "más densidad que el bambuco viejo: bombo golpeador en los pulsos con una anticipación al final, bombo arrullador (tom grave) en el 3.º octavo, cununos alternando y guasá en semicorcheas. Sonidos aproximados con General MIDI (tom grave, congas, shaker).",
+        assumptions: "mucha densidad: bombo golpeador en los pulsos con una anticipación al final, bombo arrullador (tom grave) en el 3.º octavo, cununos alternando y guasá en semicorcheas. Sonidos aproximados con General MIDI (tom grave, congas, shaker).",
     },
     Draft {
         n: 9,
@@ -235,33 +215,6 @@ const DRAFTS: &[Draft] = &[
         ],
         from_description: "2/4 rápido con el golpe constante de la tambora y el raspado de la güira; metales, piano y bajo.",
         assumptions: "tambora con golpes en el aro (side stick) y en el parche (conga grave) acentuando el 2 y cerrando el compás; güira raspando en corchea y dos semicorcheas; bajo con anticipaciones antes de cada pulso.",
-    },
-    Draft {
-        n: 11,
-        genre_id: "tecnomerengue",
-        meter: (2, 4),
-        bass: &[(0, Root), (720, LowFifth), (960, Root), (1680, LowFifth)],
-        harmony: &[(0, 70)],
-        drums: &[
-            (0, KICK, 115),
-            (960, KICK, 115),
-            (480, CLAP, 85),
-            (1440, CLAP, 85),
-            (0, SIDE_STICK, 80),
-            (960, LOW_CONGA, 105),
-            (1680, LOW_CONGA, 90),
-            (1800, LOW_CONGA, 80),
-            (0, CLOSED_HAT, 70),
-            (240, CLOSED_HAT, 50),
-            (480, CLOSED_HAT, 70),
-            (720, CLOSED_HAT, 50),
-            (960, CLOSED_HAT, 70),
-            (1200, CLOSED_HAT, 50),
-            (1440, CLOSED_HAT, 70),
-            (1680, CLOSED_HAT, 50),
-        ],
-        from_description: "la velocidad y el patrón de tambora del merengue con sintetizadores y secuencias electrónicas.",
-        assumptions: "la tambora del borrador de merengue más una caja de ritmos (bombo en cada pulso, palmas en los contratiempos, charles en semicorcheas) y un colchón de sintetizador sostenido.",
     },
     Draft {
         n: 12,
@@ -319,7 +272,7 @@ fn build(d: &Draft) -> RhythmPattern {
     let g = crate::genres::genre(d.genre_id).expect("draft of a catalog rhythm");
     let meter = TimeSignature::new(d.meter.0, d.meter.1).expect("valid meter");
     let mut p = RhythmPattern::new("Borrador ACCORDO", g.name, meter, 1);
-    p.id = Uuid::from_u128(0x0acc_0d0a_0000_4000_8000_0000_0000_0000 | d.n);
+    p.id = draft_id(d.n);
     p.genre_id = Some(d.genre_id.to_owned());
     let len = p.len_ticks() as u32;
     let until = |starts: &[u32], i: usize| starts.get(i + 1).copied().unwrap_or(len);
@@ -400,8 +353,10 @@ mod tests {
             let reason = WITHOUT_DRAFT.iter().any(|(id, _)| *id == g.id);
             assert!(has != reason, "{}", g.id);
         }
-        // Identificadores estables entre llamadas.
+        // Identificadores estables entre llamadas; los retirados no vuelven.
         assert_eq!(drafts()[0].id, all[0].id);
+        assert!(all.iter().all(|p| !RETIRED.contains(&p.id)));
+        assert_eq!(all.len(), 10);
     }
 
     /// Cada borrador, tocado tal cual, se reconoce a sí mismo entre todos:

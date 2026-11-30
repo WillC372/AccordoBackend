@@ -3,8 +3,12 @@
 //! Son fichas informativas: compás, tempo e instrumentos típicos, y la
 //! descripción con sus palabras. No contienen patrones: los patrones de cada
 //! ritmo se aprenden de grabaciones de referencia y los revisa un músico.
-//! Cuando la descripción no indicaba un dato (p. ej. el compás de la chicha
-//! tonada), queda vacío en lugar de suponerlo.
+//! Cuando la descripción no indicaba un dato, queda vacío en lugar de
+//! suponerlo; lo inferido se señala con su motivo.
+//!
+//! Cambios del 01/12/2026, pedidos por la persona usuaria: se quitaron el
+//! bambuco viejo, el pasillo y el tecnomerengue, y la «chicha tonada» se
+//! separó en dos ritmos distintos, chicha y tonada.
 
 use serde::Serialize;
 
@@ -115,17 +119,6 @@ pub const GENRES: &[Genre] = &[
         inferred: None,
     },
     Genre {
-        id: "pasillo",
-        name: "Pasillo",
-        family: GenreFamily::AndeanMestizo,
-        meters: &[(3, 4)],
-        tempo: None,
-        lead: &["andean.requinto"],
-        base: &["strings.guitar"],
-        description: "Se caracteriza por su compás ternario (3/4) derivado del vals europeo, con predominio de guitarras y requintos; su variante lenta es lírica y melancólica, mientras que el pasillo fiestero tiene un tempo acelerado ideal para baile de salón.",
-        inferred: None,
-    },
-    Genre {
         id: "pasacalle",
         name: "Pasacalle",
         family: GenreFamily::AndeanMestizo,
@@ -161,21 +154,6 @@ pub const GENRES: &[Genre] = &[
         lead: &["andean.requinto"],
         base: &["strings.guitar"],
         description: "Comparte el compás de 6/8 y la tonalidad menor con el albazo, pero se distingue por un ritmo más picado y saltado que exige pasos rápidos, giros y zapateo picaresco en pareja suelta.",
-        inferred: None,
-    },
-    Genre {
-        id: "bambuco_viejo",
-        name: "Bambuco viejo",
-        family: GenreFamily::Pacific,
-        meters: &[(6, 8)],
-        tempo: None,
-        lead: &["traditional.marimba_chonta"],
-        base: &[
-            "traditional.bombo_golpeador",
-            "traditional.cununo",
-            "traditional.guasa",
-        ],
-        description: "Se basa en una estructura polirrítmica en compás de 6/8 ejecutada con marimba de chonta, bombo golpeador, cununos y guasás, acompañada de cantos responsoriales (cantadoras) y un baile elegante de cadencia ancestral.",
         inferred: None,
     },
     Genre {
@@ -230,33 +208,28 @@ pub const GENRES: &[Genre] = &[
         inferred: None,
     },
     Genre {
-        id: "tecnomerengue",
-        name: "Tecnomerengue",
-        family: GenreFamily::Fusion,
-        meters: &[(2, 4)],
-        tempo: None,
-        lead: &["keys.synth_lead", "keys.synth_brass"],
-        base: &[
-            "percussion.drum_machine",
-            "traditional.tambora_dominicana",
-            "strings.electric_bass",
-            "keys.synth_pad",
-        ],
-        description: "Combina la velocidad y el patrón de tambora del merengue tradicional con sintetizadores, secuencias electrónicas y arreglos pop de finales de los años 80 y 90.",
-        inferred: Some(
-            "El compás 2/4 se toma del merengue, del que conserva el patrón de tambora según la descripción.",
-        ),
-    },
-    Genre {
-        id: "chicha_tonada",
-        name: "Chicha tonada",
+        id: "chicha",
+        name: "Chicha",
         family: GenreFamily::Fusion,
         meters: &[],
         tempo: None,
         lead: &["strings.electric_guitar", "keys.synth_lead"],
         base: &["strings.electric_bass", "percussion.drum_machine"],
-        description: "Fusiona las melodías pentatónicas y letras sentimentales de la tonada andina ecuatoriana con el ritmo sincopado, el bajo eléctrico y las guitarras o teclados de la música chicha. Guitarra eléctrica con delay, reverb o wah-wah que imita los fraseos andinos.",
+        description: "Se construye sobre escala pentatónica (mayor o menor), heredada del huayno andino. Su línea melódica es más «quejumbrosa» y descendente, y se apoya en terceras paralelas y ostinatos de guitarra que imitan el diálogo arpa-guitarra del huayno. Guitarra eléctrica con efectos (delay, reverb o wah-wah) que imita los fraseos andinos; sintetizadores y teclados muy marcados.",
         inferred: None,
+    },
+    Genre {
+        id: "tonada",
+        name: "Tonada",
+        family: GenreFamily::AndeanMestizo,
+        meters: &[],
+        tempo: None,
+        lead: &[],
+        base: &[],
+        description: "Se mueve en escala diatónica (mayor o menor), con un ámbito acotado de una octava y un intervalo predominante de unísono y segunda mayor. Su contorno es ondulado, pausado y casi monótono.",
+        inferred: Some(
+            "La familia andina y mestiza es inferida: la descripción habla solo de la melodía. Sin compás ni instrumentos indicados.",
+        ),
     },
     Genre {
         id: "ritmo_guaraca",
@@ -313,9 +286,13 @@ mod tests {
                 );
             }
         }
-        assert_eq!(GENRES.len(), 14);
-        assert_eq!(genre("pasillo").unwrap().meters, &[(3, 4)]);
-        // Sin compás indicado en la descripción: queda vacío.
-        assert!(genre("chicha_tonada").unwrap().meters.is_empty());
+        assert_eq!(GENRES.len(), 12);
+        for gone in ["pasillo", "bambuco_viejo", "tecnomerengue", "chicha_tonada"] {
+            assert!(genre(gone).is_none(), "{gone}");
+        }
+        assert_eq!(genre("albazo").unwrap().meters, &[(6, 8)]);
+        // Chicha y tonada son ritmos distintos; sin compás indicado.
+        assert!(genre("chicha").unwrap().meters.is_empty());
+        assert!(genre("tonada").unwrap().meters.is_empty());
     }
 }
