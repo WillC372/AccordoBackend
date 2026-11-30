@@ -247,12 +247,26 @@ pub struct SeparationJob {
     start_frame: u64,
     source: accordo_domain::AssetRef,
     track_name: String,
+    mode: accordo_ai::separate::Mode,
     separator: Arc<accordo_ai::separate::Separator>,
 }
 
 impl SeparationJob {
-    pub fn run(&self) -> ApiResult<accordo_ai::separate::Stems> {
-        Ok(self.separator.separate(&self.audio, &mut |_| true)?)
+    pub fn run(&self) -> ApiResult<Vec<accordo_ai::separate::Stem>> {
+        Ok(self
+            .separator
+            .separate(&self.audio, self.mode, &mut |_| true)?)
+    }
+}
+
+/// Nombre en español de cada fuente separada.
+fn stem_label(name: &str) -> &'static str {
+    match name {
+        "vocals" => "Voz",
+        "accompaniment" => "Acompañamiento",
+        "drums" => "Batería",
+        "bass" => "Bajo",
+        _ => "Otros",
     }
 }
 
@@ -1464,8 +1478,13 @@ impl Session {
         })
     }
 
-    /// Prepara la separación en voz y acompañamiento de un clip.
-    pub fn prepare_separation(&mut self, track: Uuid, clip: Uuid) -> ApiResult<SeparationJob> {
+    /// Prepara la separación de un clip (dos o cuatro fuentes).
+    pub fn prepare_separation(
+        &mut self,
+        track: Uuid,
+        clip: Uuid,
+        mode: accordo_ai::separate::Mode,
+    ) -> ApiResult<SeparationJob> {
         let (c, source, audio, _) = self.clip_segment(track, clip)?;
         let o = self.current()?;
         let track_name = o.project.track(track)?.name.clone();
@@ -1485,16 +1504,17 @@ impl Session {
             start_frame: c.start_frame,
             source,
             track_name,
+            mode,
             separator,
         })
     }
 
-    /// Añade voz y acompañamiento como dos pistas de audio nuevas alineadas
-    /// con el clip, silencia la pista original y copia sus derechos (una acción).
+    /// Añade cada fuente separada como pista de audio nueva alineada con el
+    /// clip, silencia la pista original y copia sus derechos (una acción).
     pub fn apply_separation(
         &mut self,
         job: &SeparationJob,
-        stems: accordo_ai::separate::Stems,
+        stems: Vec<accordo_ai::separate::Stem>,
     ) -> ApiResult<ProjectView> {
         let o = self.current_mut()?;
         if o.project.id != job.project_id {
@@ -1505,12 +1525,10 @@ impl Session {
         let mut commands = Vec::new();
         let mut buffers = Vec::new();
         let base = o.project.tracks.len();
-        for (i, (label, stem)) in [
-            ("Voz", stems.vocals),
-            ("Acompañamiento", stems.accompaniment),
-        ]
-        .into_iter()
-        .enumerate()
+        for (i, (label, stem)) in stems
+            .into_iter()
+            .map(|s| (stem_label(s.name), s.audio))
+            .enumerate()
         {
             let tmp = root
                 .join("cache")
@@ -2310,9 +2328,11 @@ mod tests {
         );
         let v = s.import_audio(&wav).unwrap();
         let (track, clip) = (v.tracks[0].id, v.tracks[0].clips[0].id);
-        let job = s.prepare_separation(track, clip).unwrap();
+        let job = s
+            .prepare_separation(track, clip, accordo_ai::separate::Mode::VocalsAccompaniment)
+            .unwrap();
         let stems = job.run().unwrap();
-        assert_eq!(stems.vocals.frames(), 3 * 44_100);
+        assert_eq!(stems[0].audio.frames(), 3 * 44_100);
         let v = s.apply_separation(&job, stems).unwrap();
         assert_eq!(v.tracks.len(), 3);
         assert!(v.tracks[0].mute, "la pista original queda silenciada");
@@ -2456,6 +2476,33 @@ mod tests {
             .code,
             "harmony.invalid"
         );
+    }
+
+    #[test]
+    fn separates_clip_into_four_tracks() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Cuatro").unwrap();
+        let wav = dir.path().join("Toma.wav");
+        write_melody(&wav, 44_100, &[(0.2, 1.5, 45)], 2.0);
+        let v = s.import_audio(&wav).unwrap();
+        let (track, clip) = (v.tracks[0].id, v.tracks[0].clips[0].id);
+        let job = s
+            .prepare_separation(track, clip, accordo_ai::separate::Mode::FourStems)
+            .unwrap();
+        let stems = job.run().unwrap();
+        let v = s.apply_separation(&job, stems).unwrap();
+        let names: Vec<&str> = v.tracks.iter().skip(1).map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Voz (Toma)",
+                "Batería (Toma)",
+                "Bajo (Toma)",
+                "Otros (Toma)"
+            ]
+        );
+        assert_eq!(v.rights.len(), 5);
+        assert_eq!(s.undo().unwrap().tracks.len(), 1);
     }
 
     #[test]

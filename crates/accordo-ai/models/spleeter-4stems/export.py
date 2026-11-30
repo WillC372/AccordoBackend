@@ -1,9 +1,13 @@
-"""Convierte el checkpoint 2stems de Spleeter (Deezer, MIT) a un ONNX con las
-dos redes U-Net (voz y acompañamiento). Pesos en float16 con Cast a float32."""
+"""Convierte un checkpoint de Spleeter (Deezer, MIT) a un ONNX con una red
+U-Net por instrumento. Pesos en float16 con Cast a float32.
+
+Uso: export.py checkpoint salida.onnx vocals,drums,bass,other elu
+     export.py checkpoint salida.onnx vocals,accompaniment leaky
+(2stems usa LeakyReLU/ReLU; 4stems y 5stems usan ELU)."""
 import sys, numpy as np, onnx, tensorflow as tf
 from onnx import helper as h, TensorProto as TP, numpy_helper as nh
 
-ckpt, out_path = sys.argv[1], sys.argv[2]
+ckpt, out_path, stems, act = sys.argv[1], sys.argv[2], sys.argv[3].split(","), sys.argv[4]
 r = tf.train.load_checkpoint(ckpt)
 inits, nodes = [], []
 
@@ -47,7 +51,7 @@ def unet(p, x, conv_ids, deconv_ids, bn_ids):
         crop = f"{p}deconv{i}_crop"
         nodes.append(h.make_node("Slice", [raw, crop_starts, crop_ends, crop_axes], [crop]))
         o = f"{p}deconv{i}_out"
-        nodes.append(h.make_node("Relu", [crop], [o]))
+        nodes.append(h.make_node("Elu" if act == "elu" else "Relu", [crop], [o]))
         return o
     t, skips = x, []
     for j in range(6):
@@ -59,8 +63,11 @@ def unet(p, x, conv_ids, deconv_ids, bn_ids):
             break
         skips.append(c)
         b = bn(c, bn_ids[j])
-        t = f"{p}lrelu{j}"
-        nodes.append(h.make_node("LeakyRelu", [b], [t], alpha=0.2))
+        t = f"{p}act{j}"
+        if act == "elu":
+            nodes.append(h.make_node("Elu", [b], [t], alpha=1.0))
+        else:
+            nodes.append(h.make_node("LeakyRelu", [b], [t], alpha=0.2))
     # Decodificador: bn_ids[5] (cuello de botella) no se usa en Spleeter.
     for j in range(6):
         u = deconv(t, deconv_ids[j])
@@ -80,12 +87,14 @@ def unet(p, x, conv_ids, deconv_ids, bn_ids):
     return o
 
 x = "x"
-v = unet("vocals_", x, [0, 1, 2, 3, 4, 5, 6], [0, 1, 2, 3, 4, 5], list(range(0, 12)))
-a = unet("accompaniment_", x, [7, 8, 9, 10, 11, 12, 13], [6, 7, 8, 9, 10, 11], list(range(12, 24)))
+outs = [
+    unet(f"{name}_", x, [7 * i + k for k in range(7)], [6 * i + k for k in range(6)], [12 * i + k for k in range(12)])
+    for i, name in enumerate(stems)
+]
 graph = h.make_graph(
-    nodes, "spleeter_2stems",
+    nodes, f"spleeter_{len(stems)}stems",
     [h.make_tensor_value_info(x, TP.FLOAT, ["N", 2, 512, 1024])],
-    [h.make_tensor_value_info(v, TP.FLOAT, ["N", 2, 512, 1024]), h.make_tensor_value_info(a, TP.FLOAT, ["N", 2, 512, 1024])],
+    [h.make_tensor_value_info(o, TP.FLOAT, ["N", 2, 512, 1024]) for o in outs],
     inits,
 )
 model = h.make_model(graph, opset_imports=[h.make_opsetid("", 13)], producer_name="accordo-spleeter-export")

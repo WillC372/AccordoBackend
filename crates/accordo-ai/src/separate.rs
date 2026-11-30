@@ -1,10 +1,14 @@
-//! Separación de fuentes en voz y acompañamiento con Spleeter 2stems (Deezer,
-//! MIT), ejecutado en la CPU con tract.
+//! Separación de fuentes con Spleeter 4stems (Deezer, MIT), ejecutado en la
+//! CPU con tract: voz, batería, bajo y otros, o voz y acompañamiento (la suma
+//! de los otros tres).
 //!
-//! Límites: solo dos pistas (voz y todo lo demás); por encima de ≈11 kHz las
-//! máscaras son cero, como en Spleeter, así que ambas pistas pierden el
-//! extremo agudo; con voces muy procesadas o instrumentos que imitan la voz
-//! quedan restos («sangrado») en ambas pistas.
+//! Se procesa por segmentos de ≈12 s (STFT, red, máscaras y STFT inversa por
+//! segmento), así que la memoria no crece con el espectrograma completo.
+//!
+//! Límites: por encima de ≈11 kHz las máscaras son cero, como en Spleeter,
+//! así que todas las pistas pierden el extremo agudo; quedan restos de unas
+//! fuentes en otras («sangrado»), sobre todo entre bajo y otros instrumentos
+//! graves, y entre voz y vientos o cuerdas solistas.
 
 use std::sync::Arc;
 
@@ -14,8 +18,10 @@ use tract_onnx::prelude::*;
 
 use crate::AiError;
 
-const MODEL: &[u8] = include_bytes!("../models/spleeter-2stems/spleeter-2stems.onnx");
+const MODEL: &[u8] = include_bytes!("../models/spleeter-4stems/spleeter-4stems.onnx");
 
+/// Fuentes del modelo, en el orden de sus salidas.
+pub const SOURCES: [&str; 4] = ["vocals", "drums", "bass", "other"];
 pub const SAMPLE_RATE: u32 = 44_100;
 const N_FFT: usize = 4096;
 const HOP: usize = 1024;
@@ -29,9 +35,19 @@ const WINDOW_COMPENSATION: f32 = 2.0 / 3.0;
 /// Duración máxima aceptada.
 pub const MAX_SECONDS: f64 = 20.0 * 60.0;
 
-pub struct Stems {
-    pub vocals: AudioBuffer,
-    pub accompaniment: AudioBuffer,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// «vocals» y «accompaniment».
+    VocalsAccompaniment,
+    /// «vocals», «drums», «bass» y «other».
+    FourStems,
+}
+
+pub struct Stem {
+    /// Nombre de la fuente («vocals», «accompaniment», «drums»…).
+    pub name: &'static str,
+    pub audio: AudioBuffer,
 }
 
 pub struct Separator {
@@ -60,58 +76,50 @@ impl Separator {
         })
     }
 
-    /// STFT de un canal como en Spleeter: un marco de ceros delante (si `lead`)
-    /// y relleno al final.
-    fn stft(&self, x: &[f32], lead: bool) -> Vec<Vec<Complex32>> {
+    /// Señal con un marco de ceros delante (si `lead`) y relleno al final para
+    /// que quepan fotogramas completos, como la STFT de Spleeter.
+    fn pad(x: &[f32], lead: bool) -> (Vec<f32>, usize) {
         let mut padded = vec![0.0f32; if lead { N_FFT } else { 0 }];
         padded.extend_from_slice(x);
         let frames = padded.len().div_ceil(HOP);
         padded.resize((frames - 1) * HOP + N_FFT, 0.0);
-        (0..frames)
-            .map(|i| {
-                let mut buf: Vec<Complex32> = padded[i * HOP..i * HOP + N_FFT]
-                    .iter()
-                    .zip(&self.window)
-                    .map(|(s, w)| Complex32::new(s * w, 0.0))
-                    .collect();
-                self.fft.process(&mut buf);
-                buf.truncate(BINS);
-                buf
-            })
-            .collect()
+        (padded, frames)
     }
 
-    /// STFT inversa (irfft × ventana, solapar y sumar) recortada a `len` muestras.
-    fn istft(&self, spec: &[Vec<Complex32>], len: usize, lead: bool) -> Vec<f32> {
-        let mut out = vec![0.0f32; (spec.len() - 1) * HOP + N_FFT];
-        let mut buf = vec![Complex32::new(0.0, 0.0); N_FFT];
-        for (i, frame) in spec.iter().enumerate() {
-            buf[..BINS].copy_from_slice(frame);
-            for k in 1..N_FFT - BINS + 1 {
-                buf[N_FFT - k] = frame[k].conj();
-            }
-            buf[0].im = 0.0;
-            buf[BINS - 1].im = 0.0;
-            self.ifft.process(&mut buf);
-            for (n, c) in buf.iter().enumerate() {
-                out[i * HOP + n] += c.re / N_FFT as f32 * self.window[n] * WINDOW_COMPENSATION;
-            }
-        }
-        if lead {
-            out.drain(..N_FFT);
-        }
-        out.resize(len, 0.0);
-        out
+    fn frame_fft(&self, padded: &[f32], i: usize) -> Vec<Complex32> {
+        let mut buf: Vec<Complex32> = padded[i * HOP..i * HOP + N_FFT]
+            .iter()
+            .zip(&self.window)
+            .map(|(s, w)| Complex32::new(s * w, 0.0))
+            .collect();
+        self.fft.process(&mut buf);
+        buf.truncate(BINS);
+        buf
     }
 
-    /// Separa un búfer (cualquier frecuencia) en voz y acompañamiento, a 44,1 kHz.
+    /// irfft × ventana de un fotograma, sumado en `out` (solapar y sumar).
+    fn add_frame(&self, frame: &[Complex32], out: &mut [f32], i: usize, buf: &mut [Complex32]) {
+        buf[..BINS].copy_from_slice(frame);
+        for k in 1..N_FFT - BINS + 1 {
+            buf[N_FFT - k] = frame[k].conj();
+        }
+        buf[0].im = 0.0;
+        buf[BINS - 1].im = 0.0;
+        self.ifft.process(buf);
+        for (n, c) in buf.iter().enumerate() {
+            out[i * HOP + n] += c.re / N_FFT as f32 * self.window[n] * WINDOW_COMPENSATION;
+        }
+    }
+
+    /// Separa un búfer (cualquier frecuencia) a 44,1 kHz.
     /// `progress` recibe 0..1 y devuelve `false` para cancelar.
     pub fn separate(
         &self,
         audio: &AudioBuffer,
+        mode: Mode,
         progress: &mut dyn FnMut(f32) -> bool,
-    ) -> Result<Stems, AiError> {
-        self.separate_with(audio, progress, true)
+    ) -> Result<Vec<Stem>, AiError> {
+        self.separate_with(audio, mode, progress, true)
     }
 
     /// `lead = false` reproduce el grafo publicado en 2019 (`model.meta`), que
@@ -120,9 +128,10 @@ impl Separator {
     pub fn separate_with(
         &self,
         audio: &AudioBuffer,
+        mode: Mode,
         progress: &mut dyn FnMut(f32) -> bool,
         lead: bool,
-    ) -> Result<Stems, AiError> {
+    ) -> Result<Vec<Stem>, AiError> {
         if audio.frames() as f64 / audio.sample_rate as f64 > MAX_SECONDS {
             return Err(AiError::Model("audio longer than 20 minutes".into()));
         }
@@ -132,78 +141,89 @@ impl Separator {
             resample(audio, SAMPLE_RATE)?
         };
         let len = input.frames();
-        let stfts = [self.stft(&input.left, lead), self.stft(&input.right, lead)];
-        let frames = stfts[0].len();
+        let (left, frames) = Self::pad(&input.left, lead);
+        let (right, _) = Self::pad(&input.right, lead);
+        let channels = [left, right];
+        // Grupos de fuentes por pista de salida.
+        let groups: &[(&'static str, &[usize])] = match mode {
+            Mode::VocalsAccompaniment => &[("vocals", &[0]), ("accompaniment", &[1, 2, 3])],
+            Mode::FourStems => &[
+                ("vocals", &[0]),
+                ("drums", &[1]),
+                ("bass", &[2]),
+                ("other", &[3]),
+            ],
+        };
+        let out_len = channels[0].len();
+        let mut outs = vec![[vec![0.0f32; out_len], vec![0.0f32; out_len]]; groups.len()];
+        let mut buf = vec![Complex32::new(0.0, 0.0); N_FFT];
         let segments = frames.div_ceil(T);
-        // Máscaras por instrumento: [canal][fotograma][bin < F].
-        let mut masks = [
-            vec![vec![[0.0f32; F]; frames]; 2],
-            vec![vec![[0.0f32; F]; frames]; 2],
-        ];
+        let n_src = SOURCES.len() as f32;
         for s in 0..segments {
             if !progress(s as f32 / segments as f32) {
                 return Err(AiError::Cancelled);
             }
+            let range = s * T..((s + 1) * T).min(frames);
+            let specs: Vec<Vec<Vec<Complex32>>> = channels
+                .iter()
+                .map(|ch| range.clone().map(|i| self.frame_fft(ch, i)).collect())
+                .collect();
             let mut x = tract_ndarray::Array4::<f32>::zeros((1, 2, T, F));
-            for (c, stft) in stfts.iter().enumerate() {
-                for t in 0..T {
-                    let Some(frame) = stft.get(s * T + t) else {
-                        break;
-                    };
+            for (c, spec) in specs.iter().enumerate() {
+                for (t, frame) in spec.iter().enumerate() {
                     for f in 0..F {
                         x[[0, c, t, f]] = frame[f].norm();
                     }
                 }
             }
             let out = self.model.run(tvec!(x.into_tensor().into()))?;
-            let v = out[0].to_plain_array_view::<f32>()?;
-            let a = out[1].to_plain_array_view::<f32>()?;
-            for c in 0..2 {
-                for t in 0..T {
-                    let ft = s * T + t;
-                    if ft >= frames {
-                        break;
-                    }
-                    for f in 0..F {
-                        let (vv, aa) = (v[[0, c, t, f]].powi(2), a[[0, c, t, f]].powi(2));
-                        let sum = vv + aa + EPSILON;
-                        masks[0][c][ft][f] = (vv + EPSILON / 2.0) / sum;
-                        masks[1][c][ft][f] = (aa + EPSILON / 2.0) / sum;
+            let views = out
+                .iter()
+                .map(|o| o.to_plain_array_view::<f32>())
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut masked = vec![Complex32::new(0.0, 0.0); BINS];
+            for (c, spec) in specs.iter().enumerate() {
+                for (t, frame) in spec.iter().enumerate() {
+                    for (g, (_, members)) in groups.iter().enumerate() {
+                        for f in 0..F {
+                            let mut sum = EPSILON;
+                            let mut mine = 0.0;
+                            for (k, v) in views.iter().enumerate() {
+                                let e = v[[0, c, t, f]].powi(2);
+                                sum += e;
+                                if members.contains(&k) {
+                                    mine += e + EPSILON / n_src;
+                                }
+                            }
+                            masked[f] = frame[f] * (mine / sum);
+                        }
+                        // Extensión con ceros por encima de F, como Spleeter.
+                        masked[F..].fill(Complex32::new(0.0, 0.0));
+                        self.add_frame(&masked, &mut outs[g][c], range.start + t, &mut buf);
                     }
                 }
             }
         }
         progress(1.0);
-        let render = |m: &Vec<Vec<[f32; F]>>, c: usize| {
-            let spec: Vec<Vec<Complex32>> = stfts[c]
-                .iter()
-                .zip(&m[c])
-                .map(|(frame, mask)| {
-                    frame
-                        .iter()
-                        .enumerate()
-                        // Extensión con ceros por encima de F, como Spleeter 2stems.
-                        .map(|(f, z)| {
-                            if f < F {
-                                *z * mask[f]
-                            } else {
-                                Complex32::new(0.0, 0.0)
-                            }
-                        })
-                        .collect()
-                })
-                .collect();
-            self.istft(&spec, len, lead)
-        };
-        let stem = |m| AudioBuffer {
-            sample_rate: SAMPLE_RATE,
-            left: render(m, 0),
-            right: render(m, 1),
-        };
-        Ok(Stems {
-            vocals: stem(&masks[0]),
-            accompaniment: stem(&masks[1]),
-        })
+        let lead_len = if lead { N_FFT } else { 0 };
+        Ok(groups
+            .iter()
+            .zip(outs)
+            .map(|((name, _), [mut l, mut r])| {
+                l.drain(..lead_len);
+                r.drain(..lead_len);
+                l.resize(len, 0.0);
+                r.resize(len, 0.0);
+                Stem {
+                    name,
+                    audio: AudioBuffer {
+                        sample_rate: SAMPLE_RATE,
+                        left: l,
+                        right: r,
+                    },
+                }
+            })
+            .collect())
     }
 }
 
@@ -221,18 +241,19 @@ mod tests {
         let x: Vec<f32> = (0..30_000)
             .map(|i| ((i * 7919) % 1000) as f32 / 1000.0 - 0.5)
             .collect();
-        let y = sep.istft(&sep.stft(&x, true), x.len(), true);
-        let max_err = |a: &[f32], b: &[f32]| {
-            a.iter()
-                .zip(b)
-                .map(|(a, b)| (a - b).abs())
-                .fold(0.0f32, f32::max)
-        };
-        assert!(max_err(&x, &y) < 1e-4);
-        // Sin el marco inicial, el comienzo no se reconstruye (ventanas
-        // incompletas), como en el grafo original de 2019.
-        let y = sep.istft(&sep.stft(&x, false), x.len(), false);
-        assert!(max_err(&x[N_FFT..], &y[N_FFT..]) < 1e-4);
+        let (padded, frames) = Separator::pad(&x, true);
+        let mut out = vec![0.0f32; padded.len()];
+        let mut buf = vec![Complex32::new(0.0, 0.0); N_FFT];
+        for i in 0..frames {
+            let frame = sep.frame_fft(&padded, i);
+            sep.add_frame(&frame, &mut out, i, &mut buf);
+        }
+        let err = x
+            .iter()
+            .zip(&out[N_FFT..])
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(err < 1e-4, "{err}");
     }
 
     #[test]
@@ -270,26 +291,38 @@ mod tests {
         let sep = Separator::new().unwrap();
         let mut calls = 0;
         let stems = sep
-            .separate(&buf, &mut |_| {
+            .separate(&buf, Mode::VocalsAccompaniment, &mut |_| {
                 calls += 1;
                 true
             })
             .unwrap();
         assert!(calls >= 2);
-        assert_eq!(stems.vocals.frames(), n);
+        assert_eq!(stems.len(), 2);
+        assert_eq!((stems[0].name, stems[1].name), ("vocals", "accompaniment"));
+        let (vocals, accompaniment) = (&stems[0].audio, &stems[1].audio);
+        assert_eq!(vocals.frames(), n);
         // Correlación de cada pista con su fuente.
         let corr = |a: &[f32], b: &[f32]| {
             let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
             dot / (a.iter().map(|x| x * x).sum::<f32>().sqrt()
                 * b.iter().map(|x| x * x).sum::<f32>().sqrt())
         };
-        let cv = corr(&stems.vocals.left, &voice);
-        let ca = corr(&stems.accompaniment.left, &chords);
+        let cv = corr(&vocals.left, &voice);
+        let ca = corr(&accompaniment.left, &chords);
         assert!(cv > 0.8, "voz {cv}");
         assert!(ca > 0.8, "acompañamiento {ca}");
-        assert!(rms(&stems.vocals.left) > 0.0 && rms(&stems.accompaniment.left) > 0.0);
+        assert!(rms(&vocals.left) > 0.0 && rms(&accompaniment.left) > 0.0);
+        // En cuatro pistas, la suma de las cuatro reconstruye la mezcla por
+        // debajo de ≈11 kHz (las máscaras suman 1).
+        let four = sep.separate(&buf, Mode::FourStems, &mut |_| true).unwrap();
+        let names: Vec<&str> = four.iter().map(|s| s.name).collect();
+        assert_eq!(names, SOURCES);
+        let sum: Vec<f32> = (0..n)
+            .map(|i| four.iter().map(|s| s.audio.left[i]).sum())
+            .collect();
+        assert!(corr(&sum, &buf.left) > 0.99, "{}", corr(&sum, &buf.left));
         assert!(matches!(
-            sep.separate(&buf, &mut |_| false),
+            sep.separate(&buf, Mode::FourStems, &mut |_| false),
             Err(AiError::Cancelled)
         ));
     }
