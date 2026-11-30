@@ -449,6 +449,47 @@ pub struct GenreView {
     pub validated: usize,
 }
 
+/// Resultado de un arreglo: el proyecto y la explicación de qué se hizo y por qué.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArrangeResult {
+    pub project: ProjectView,
+    pub report: Vec<String>,
+}
+
+/// Petición de arreglo automático.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoArrangeRequest {
+    pub melody: Uuid,
+    pub pattern: Uuid,
+    pub second_voice: Option<accordo_style::arrange::VoiceInterval>,
+}
+
+fn interval_es(i: accordo_style::arrange::VoiceInterval) -> &'static str {
+    use accordo_style::arrange::VoiceInterval::*;
+    match i {
+        ThirdBelow => "terceras por debajo",
+        SixthBelow => "sextas por debajo",
+        ThirdAbove => "terceras por encima",
+    }
+}
+
+fn instrument_name(id: &str) -> String {
+    accordo_domain::instruments::instrument(id)
+        .map_or_else(|| id.to_owned(), |d| d.name_es.to_owned())
+}
+
+/// Cambio de ritmo preparado: comandos y datos para añadir más pistas.
+struct RhythmPlan {
+    commands: Vec<Command>,
+    melody_notes: Vec<accordo_domain::NoteEvent>,
+    keys: Vec<accordo_domain::KeyChange>,
+    chords: Vec<accordo_analysis::harmony::ChordChoice>,
+    label: String,
+    next_index: usize,
+}
+
 /// Petición de cambio de ritmo desde la interfaz.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1735,6 +1776,26 @@ impl Session {
     /// de instrumento anteriores silenciadas (quedan en la línea de tiempo
     /// anterior). El audio no se modifica.
     pub fn convert_rhythm(&mut self, req: &RhythmRequest) -> ApiResult<ProjectView> {
+        let plan = self.rhythm_plan(req, None)?;
+        let o = self.current_mut()?;
+        o.history.execute(
+            &mut o.project,
+            Command::Batch {
+                label: "cmd.change_rhythm".into(),
+                commands: plan.commands,
+            },
+        )?;
+        self.sync_audio();
+        self.view()
+    }
+
+    /// Comandos del cambio de ritmo (sin ejecutarlos). `melody_instrument`
+    /// cambia el instrumento de la melodía nueva.
+    fn rhythm_plan(
+        &self,
+        req: &RhythmRequest,
+        melody_instrument: Option<&str>,
+    ) -> ApiResult<RhythmPlan> {
         use accordo_domain::instruments::instrument;
         let patterns = self.list_patterns();
         let def = |id: &str| {
@@ -1750,7 +1811,7 @@ impl Session {
             def(&req.harmony_instrument)?,
             def(&req.percussion_instrument)?,
         );
-        let o = self.current_mut()?;
+        let o = self.current()?;
         let p = &o.project;
         let melody_track = p.track(req.melody)?;
         let melody = melody_track
@@ -1812,9 +1873,19 @@ impl Session {
         }
         let mut index = p.tracks.len();
         let mut new_tracks = Vec::new();
-        let mut melody_part = melody.clone();
+        let melody_notes = conv.melody.clone();
+        let mut melody_part = match melody_instrument {
+            Some(id) => def(id)?.new_part(),
+            None => melody.clone(),
+        };
         melody_part.notes.clear();
-        for n in conv.melody {
+        let two = melody_part.staves.len() > 1;
+        for mut n in conv.melody {
+            n.staff = if two {
+                u8::from(n.pitch.midi() < 60)
+            } else {
+                0
+            };
             melody_part.insert_note(n);
         }
         new_tracks.push(Track::new_instrument(
@@ -1870,15 +1941,412 @@ impl Session {
             });
             index += 1;
         }
+        Ok(RhythmPlan {
+            commands,
+            melody_notes,
+            keys: conv.keys,
+            chords: conv.chords,
+            label,
+            next_index: index,
+        })
+    }
+
+    /// Pista de segunda voz para la melodía de `track` (una acción deshacible).
+    pub fn second_voice(
+        &mut self,
+        track: Uuid,
+        interval: accordo_style::arrange::VoiceInterval,
+        instrument_id: &str,
+    ) -> ApiResult<ArrangeResult> {
+        let def = accordo_domain::instruments::instrument(instrument_id).ok_or_else(|| {
+            ApiError::new(
+                "session.unknown_instrument",
+                format!("unknown instrument {instrument_id}"),
+            )
+        })?;
+        let o = self.current_mut()?;
+        let p = &o.project;
+        let source = p.track(track)?;
+        let part = source
+            .part
+            .as_ref()
+            .ok_or(DomainError::TrackHasNoPart(track))?;
+        let chords = accordo_analysis::harmony::harmonize(part, &p.keys, &p.meter, 1);
+        let (notes, r) = accordo_style::arrange::second_voice(
+            &part.notes,
+            &p.keys,
+            &chords,
+            interval,
+            (def.low, def.high),
+        );
+        if notes.is_empty() {
+            return Err(ApiError::new(
+                "arrange.empty",
+                "no second voice fits the instrument range",
+            ));
+        }
+        let mut new_part = def.new_part();
+        let two = new_part.staves.len() > 1;
+        for mut n in notes {
+            n.staff = u8::from(two && n.pitch.midi() < 60);
+            new_part.insert_note(n);
+        }
+        let mut t = Track::new_instrument(
+            format!("Segunda voz — {} ({})", def.name_es, interval_es(interval)),
+            new_part,
+        );
+        t.color = (p.tracks.len() % 8) as u8;
+        let id = t.id;
+        let mut commands = vec![
+            Command::AddTrack {
+                index: p.tracks.len(),
+                track: Box::new(t),
+            },
+            Command::AddRights {
+                record: RightsRecord {
+                    id: Uuid::new_v4(),
+                    subject: RightsSubject::Track(id),
+                    layer: RightsLayer::Arrangement,
+                    status: RightsStatus::Original,
+                    attribution: None,
+                    source: None,
+                    notes: Some(format!(
+                        "Segunda voz en {} generada por ACCORDO a partir de «{}»",
+                        interval_es(interval),
+                        source.name
+                    )),
+                    locked: false,
+                },
+            },
+        ];
+        commands.extend(owner_commands(
+            p,
+            &[RightsSubject::Track(track), RightsSubject::Project],
+            RightsSubject::Track(id),
+            "Segunda voz de una obra registrada: el propietario de la obra no se puede cambiar",
+            &mut Vec::new(),
+        ));
+        let report = vec![
+            format!(
+                "Segunda voz en {} para «{}», tocada por {}.",
+                interval_es(interval),
+                source.name,
+                def.name_es
+            ),
+            format!(
+                "{} notas en el intervalo pedido; {} cambiadas a otra nota del acorde (en notas largas o al empezar un acorde, cuando la nota no pertenecía al acorde: primero la sexta, luego la cuarta o la quinta); {} sin segunda voz por quedar fuera del registro del instrumento o cruzar la melodía.",
+                r.parallel, r.adjusted, r.skipped
+            ),
+            "Los acordes se calcularon de la melodía (uno por compás). Las notas se mueven por la escala de la tonalidad vigente, como en los dúos de requinto o de voces.".to_owned(),
+        ];
         o.history.execute(
             &mut o.project,
             Command::Batch {
-                label: "cmd.change_rhythm".into(),
+                label: "cmd.second_voice".into(),
                 commands,
             },
         )?;
         self.sync_audio();
-        self.view()
+        Ok(ArrangeResult {
+            project: self.view()?,
+            report,
+        })
+    }
+
+    /// Arreglo automático con una plantilla de ritmo: la instrumentación sale
+    /// de la ficha del ritmo en el catálogo (descripción de la persona
+    /// usuaria); devuelve la explicación de cada decisión.
+    pub fn auto_arrange(&mut self, req: &AutoArrangeRequest) -> ApiResult<ArrangeResult> {
+        use accordo_domain::instruments::{Family, instrument};
+        let pattern = self
+            .list_patterns()
+            .into_iter()
+            .find(|p| p.id == req.pattern)
+            .ok_or(accordo_style::StyleError::PatternNotFound(req.pattern))?;
+        let genre = pattern
+            .genre_id
+            .as_deref()
+            .and_then(accordo_style::genres::genre);
+        let o = self.current()?;
+        let p = &o.project;
+        let source = p.track(req.melody)?;
+        let part = source
+            .part
+            .as_ref()
+            .ok_or(DomainError::TrackHasNoPart(req.melody))?;
+        let mut report = Vec::new();
+        let rhythm_name = genre.map_or(pattern.genre.clone(), |g| g.name.to_owned());
+        report.push(format!(
+            "Ritmo: {rhythm_name}, con la plantilla «{}» ({}/{}, {} compás(es)){}.",
+            pattern.name,
+            pattern.meter.numerator,
+            pattern.meter.denominator,
+            pattern.bars,
+            if pattern.validated {
+                ", revisada por un músico"
+            } else {
+                ". Atención: la plantilla no está validada por un músico"
+            }
+        ));
+        // Instrumentación: de la ficha del ritmo o, si no hay ficha, una general.
+        let (lead, base): (Vec<&str>, Vec<&str>) = match genre {
+            Some(g) => {
+                report.push(format!(
+                    "Instrumentos tomados de tu descripción de «{}»: melodía en {}; base en {}.",
+                    g.name,
+                    g.lead
+                        .iter()
+                        .map(|i| instrument_name(i))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    g.base
+                        .iter()
+                        .map(|i| instrument_name(i))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+                (g.lead.to_vec(), g.base.to_vec())
+            }
+            None => {
+                report.push("La plantilla no está asociada a un ritmo del catálogo: se usa guitarra, bajo eléctrico y batería.".to_owned());
+                (
+                    Vec::new(),
+                    vec![
+                        "strings.guitar",
+                        "strings.electric_bass",
+                        "percussion.drums",
+                    ],
+                )
+            }
+        };
+        let in_range = |id: &str| {
+            instrument(id).is_some_and(|d| {
+                let ok = part
+                    .notes
+                    .iter()
+                    .filter(|n| d.in_range(n.pitch.midi()))
+                    .count();
+                ok * 10 >= part.notes.len() * 9
+            })
+        };
+        let melody_inst = lead.iter().copied().find(|id| in_range(id));
+        match melody_inst {
+            Some(id) => report.push(format!(
+                "La melodía la toca {} (primer instrumento líder del ritmo en cuyo registro cabe al menos el 90 % de las notas).",
+                instrument_name(id)
+            )),
+            None if !lead.is_empty() => report.push(format!(
+                "La melodía no cabe en el registro de {}: se conserva en {}.",
+                lead.iter().map(|i| instrument_name(i)).collect::<Vec<_>>().join(" ni "),
+                part.instrument_id
+            )),
+            None => {}
+        }
+        const HARMONY: [&str; 8] = [
+            "strings.guitar",
+            "traditional.tiple",
+            "keys.piano",
+            "keys.accordion",
+            "keys.synth_pad",
+            "strings.electric_guitar",
+            "traditional.marimba_chonta",
+            "traditional.bandola",
+        ];
+        const BASS: [&str; 4] = [
+            "strings.electric_bass",
+            "brass.tuba",
+            "traditional.bombardino",
+            "strings.contrabass",
+        ];
+        let harmony = base
+            .iter()
+            .copied()
+            .find(|id| HARMONY.contains(id))
+            .or_else(|| lead.iter().copied().find(|id| HARMONY.contains(id)))
+            .unwrap_or("strings.guitar");
+        let bass = base.iter().copied().find(|id| BASS.contains(id));
+        let percussion_named = base.iter().copied().find(|id| {
+            instrument(id).is_some_and(|d| {
+                d.family == Family::Percussion
+                    || d.staves
+                        .first()
+                        .is_some_and(|c| c.sign == accordo_domain::ClefSign::Percussion)
+            })
+        });
+        let percussion = percussion_named.unwrap_or("percussion.drums");
+        report.push(format!("Acordes en {}.", instrument_name(harmony)));
+        match bass {
+            Some(b) => report.push(format!("Bajo en {}.", instrument_name(b))),
+            None => report.push(format!(
+                "Tu descripción no menciona un instrumento de bajo: los bajos (bordones) los toca {} en su registro grave.",
+                instrument_name(harmony)
+            )),
+        }
+        match (pattern.percussion.is_empty(), percussion_named) {
+            (true, _) => report.push("Sin percusión: la plantilla no tiene golpes de percusión.".to_owned()),
+            (false, Some(id)) => report.push(format!(
+                "Percusión en {} con los golpes de la plantilla.",
+                instrument_name(id)
+            )),
+            (false, None) => report.push(
+                "Tu descripción del ritmo no menciona percusión, pero la plantilla sí tiene golpes: se escriben en batería. Quítala si no corresponde.".to_owned(),
+            ),
+        }
+        let bars = {
+            let end = part
+                .notes
+                .iter()
+                .map(|n| n.start.0 + n.duration.0)
+                .max()
+                .unwrap_or(0);
+            let mut b = 0u32;
+            while p.meter.bar_start(b).0 < end {
+                b += 1;
+            }
+            b.max(1)
+        };
+        let old = p.meter.signature_at_bar(0);
+        if old != pattern.meter {
+            report.push(format!(
+                "Compás: de {}/{} a {}/{}; la melodía se reacomodó {} y el pulso dura lo mismo.",
+                old.numerator,
+                old.denominator,
+                pattern.meter.numerator,
+                pattern.meter.denominator,
+                if accordo_style::is_compound(old) == accordo_style::is_compound(pattern.meter)
+                    || old.bar_ticks() / old.beat_ticks()
+                        == pattern.meter.bar_ticks() / pattern.meter.beat_ticks()
+                {
+                    "pulso a pulso"
+                } else {
+                    "compás a compás (cambia el número de pulsos)"
+                }
+            ));
+        }
+        let rreq = RhythmRequest {
+            melody: req.melody,
+            sections: vec![accordo_style::Section {
+                start_bar: 0,
+                end_bar: bars,
+                bass: Some(pattern.id),
+                harmony: Some(pattern.id),
+                percussion: Some(pattern.id),
+            }],
+            quantize: accordo_style::Quantize::Exact,
+            keep_beat_duration: true,
+            chords_per_bar: 1,
+            bass_instrument: bass.unwrap_or(harmony).to_owned(),
+            harmony_instrument: harmony.to_owned(),
+            percussion_instrument: percussion.to_owned(),
+        };
+        let mut plan = self.rhythm_plan(&rreq, melody_inst)?;
+        let romans: Vec<String> = plan
+            .chords
+            .iter()
+            .take(8)
+            .map(|c| c.roman.clone())
+            .collect();
+        report.push(format!(
+            "Acordes calculados de la melodía, uno por compás: {}{}.",
+            romans.join(" – "),
+            if plan.chords.len() > 8 { " …" } else { "" }
+        ));
+        if let Some(interval) = req.second_voice {
+            let o = self.current()?;
+            let p = &o.project;
+            let voice_inst = lead
+                .get(1)
+                .copied()
+                .filter(|id| instrument(id).is_some())
+                .or(melody_inst)
+                .unwrap_or(part.instrument_id.as_str())
+                .to_owned();
+            let d = instrument(&voice_inst).expect("instrumento del catálogo");
+            let keys = accordo_domain::KeyMap::from_changes(plan.keys.clone())?;
+            let (notes, r) = accordo_style::arrange::second_voice(
+                &plan.melody_notes,
+                &keys,
+                &plan.chords,
+                interval,
+                (d.low, d.high),
+            );
+            if !notes.is_empty() {
+                let mut vp = d.new_part();
+                let two = vp.staves.len() > 1;
+                for mut n in notes {
+                    n.staff = u8::from(two && n.pitch.midi() < 60);
+                    vp.insert_note(n);
+                }
+                let mut t = Track::new_instrument(
+                    format!("Segunda voz — {} ({})", d.name_es, plan.label),
+                    vp,
+                );
+                t.color = (plan.next_index % 8) as u8;
+                let id = t.id;
+                plan.commands.push(Command::AddTrack {
+                    index: plan.next_index,
+                    track: Box::new(t),
+                });
+                plan.commands.push(Command::AddRights {
+                    record: RightsRecord {
+                        id: Uuid::new_v4(),
+                        subject: RightsSubject::Track(id),
+                        layer: RightsLayer::Arrangement,
+                        status: RightsStatus::Original,
+                        attribution: None,
+                        source: None,
+                        notes: Some(format!(
+                            "Segunda voz en {} del arreglo automático ({})",
+                            interval_es(interval),
+                            plan.label
+                        )),
+                        locked: false,
+                    },
+                });
+                plan.commands.extend(owner_commands(
+                    p,
+                    &[RightsSubject::Track(req.melody), RightsSubject::Project],
+                    RightsSubject::Track(id),
+                    "Arreglo de una obra registrada: el propietario de la obra no se puede cambiar",
+                    // Créditos de propietario que el plan ya añade.
+                    &mut plan
+                        .commands
+                        .iter()
+                        .filter_map(|c| match c {
+                            Command::AddContributor { contributor } if contributor.locked => {
+                                Some(format!("{:?}:{}", contributor.role, contributor.name))
+                            }
+                            _ => None,
+                        })
+                        .collect(),
+                ));
+                report.push(format!(
+                    "Segunda voz en {} tocada por {}: {} notas en el intervalo, {} ajustadas al acorde, {} sin segunda voz.",
+                    interval_es(interval),
+                    d.name_es,
+                    r.parallel,
+                    r.adjusted,
+                    r.skipped
+                ));
+            }
+        }
+        if accordo_domain::rights::project_is_registered(p) {
+            report.push("Es una obra registrada: el propietario se mantiene fijo en todas las pistas nuevas; puedes acreditarte como arreglista.".to_owned());
+        }
+        report.push("Las pistas anteriores quedan silenciadas (no se borran) y todo se deshace con un solo Deshacer.".to_owned());
+        let o = self.current_mut()?;
+        o.history.execute(
+            &mut o.project,
+            Command::Batch {
+                label: "cmd.auto_arrange".into(),
+                commands: plan.commands,
+            },
+        )?;
+        self.sync_audio();
+        Ok(ArrangeResult {
+            project: self.view()?,
+            report,
+        })
     }
 
     /// Informe de estudio (módulo Aprender) de una parte.
@@ -3709,6 +4177,96 @@ mod tests {
             .find(|r| r.layer == RightsLayer::Lyrics)
             .unwrap();
         assert!(lyr.locked && lyr.attribution.as_deref() == Some("Letrista Y"));
+    }
+
+    #[test]
+    fn second_voice_and_auto_arrangement_explain_their_choices() {
+        let (dir, mut s) = session();
+        s.create_project(dir.path(), "Arreglo").unwrap();
+        let three = accordo_domain::TimeSignature::new(3, 4).unwrap();
+        s.execute(Command::SetMeter {
+            bar: 0,
+            signature: three,
+        })
+        .unwrap();
+        s.execute(Command::SetKey {
+            change: accordo_domain::KeyChange {
+                at: Tick(0),
+                key: accordo_domain::KeySignature::new(2, accordo_domain::Mode::Major).unwrap(),
+                confidence: None,
+            },
+        })
+        .unwrap();
+        let v = s.add_instrument_track("strings.violin").unwrap();
+        let track = v.tracks[0].id;
+        let notes = [
+            (0u64, 960u64, Step::A, 0i8, 4i8),
+            (960, 960, Step::B, 0, 4),
+            (1920, 960, Step::C, 1, 5),
+            (2880, 2880, Step::D, 0, 5),
+        ];
+        for (st, d, step, alt, oct) in notes {
+            let n = accordo_domain::NoteEvent::new(
+                Tick(st),
+                Tick(d),
+                SpelledPitch::new(step, alt, oct).unwrap(),
+            )
+            .unwrap();
+            s.execute(Command::InsertNote { track, note: n }).unwrap();
+        }
+        // Segunda voz sola.
+        let r = s
+            .second_voice(
+                track,
+                accordo_style::arrange::VoiceInterval::ThirdBelow,
+                "andean.requinto",
+            )
+            .unwrap();
+        assert!(r.project.has_arrangement);
+        assert!(
+            r.report[0].contains("terceras por debajo") && r.report[0].contains("Requinto"),
+            "{:?}",
+            r.report
+        );
+        assert_eq!(r.project.undo_label.as_deref(), Some("cmd.second_voice"));
+        s.undo().unwrap();
+        // Arreglo automático de pasillo: requinto, guitarra con bordones y sin percusión.
+        let mut pat = test_pattern("Base", "Pasillo", three);
+        pat.percussion.clear();
+        s.save_pattern(&pat).unwrap();
+        let r = s
+            .auto_arrange(&AutoArrangeRequest {
+                melody: track,
+                pattern: pat.id,
+                second_voice: Some(accordo_style::arrange::VoiceInterval::ThirdBelow),
+            })
+            .unwrap();
+        let text = r.report.join("\n");
+        assert!(text.contains("tu descripción de «Pasillo»"), "{text}");
+        assert!(text.contains("no está validada"), "{text}");
+        assert!(text.contains("La melodía la toca Requinto"), "{text}");
+        assert!(text.contains("bordones"), "{text}");
+        assert!(text.contains("Sin percusión"), "{text}");
+        // La-Si-Do♯ encaja sobre La mayor (V) y el Re final es la tónica.
+        assert!(
+            text.contains("Acordes calculados de la melodía, uno por compás: V – I."),
+            "{text}"
+        );
+        assert_eq!(r.project.undo_label.as_deref(), Some("cmd.auto_arrange"));
+        let names: Vec<&str> = r.project.tracks.iter().map(|t| t.name.as_str()).collect();
+        assert!(
+            names
+                .iter()
+                .any(|n| n.starts_with("Segunda voz — Requinto")),
+            "{names:?}"
+        );
+        assert!(
+            !names.iter().any(|n| n.starts_with("Percusión")),
+            "{names:?}"
+        );
+        assert!(r.project.tracks.iter().any(|t| t.instrument_id.as_deref() == Some("andean.requinto") && t.note_count == 4));
+        assert!(r.project.has_arrangement);
+        assert_eq!(s.undo().unwrap().tracks.len(), 1);
     }
 
     #[test]

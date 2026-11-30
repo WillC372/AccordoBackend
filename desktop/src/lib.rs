@@ -326,6 +326,24 @@ fn convert_rhythm(
 }
 
 #[tauri::command]
+fn second_voice(
+    state: State<'_, Shared>,
+    track_id: Uuid,
+    interval: accordo_style::arrange::VoiceInterval,
+    instrument_id: String,
+) -> ApiResult<session::ArrangeResult> {
+    lock(&state)?.second_voice(track_id, interval, &instrument_id)
+}
+
+#[tauri::command]
+fn auto_arrange(
+    state: State<'_, Shared>,
+    request: session::AutoArrangeRequest,
+) -> ApiResult<session::ArrangeResult> {
+    lock(&state)?.auto_arrange(&request)
+}
+
+#[tauri::command]
 fn practice_report(
     state: State<'_, Shared>,
     track_id: Uuid,
@@ -473,6 +491,8 @@ pub fn run() {
             add_instrument_track,
             score_view,
             practice_report,
+            second_voice,
+            auto_arrange,
             list_genres,
             list_patterns,
             save_pattern,

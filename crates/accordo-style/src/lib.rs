@@ -5,6 +5,7 @@
 //! plantillas que el usuario crea, edita o aprende de grabaciones de
 //! referencia ([`learn`]). ACCORDO no trae patrones de géneros inventados.
 
+pub mod arrange;
 mod convert;
 pub mod genres;
 pub mod learn;
