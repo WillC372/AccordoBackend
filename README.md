@@ -64,4 +64,4 @@ Se construye con el flujo **Instalador Windows** de GitHub Actions (manual o al 
 
 ## Licencia
 
-Pendiente de decisión del propietario. Hasta entonces, todos los derechos reservados. Dependencias de terceros en [docs/licencias.md](docs/licencias.md).
+Todos los derechos reservados (decisión del propietario del 30/11/2026). Que el código sea visible no concede permiso para usarlo, copiarlo, modificarlo ni distribuirlo. Dependencias de terceros en [docs/licencias.md](docs/licencias.md).

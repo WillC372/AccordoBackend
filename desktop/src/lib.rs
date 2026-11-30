@@ -272,6 +272,11 @@ fn save_pattern(state: State<'_, Shared>, pattern: accordo_style::RhythmPattern)
 }
 
 #[tauri::command]
+fn install_draft_patterns(state: State<'_, Shared>) -> ApiResult<session::DraftsInstalled> {
+    lock(&state)?.install_drafts()
+}
+
+#[tauri::command]
 fn delete_pattern(state: State<'_, Shared>, id: Uuid) -> ApiResult<()> {
     lock(&state)?.delete_pattern(id)
 }
@@ -517,6 +522,7 @@ pub fn run() {
             import_pattern,
             export_pattern,
             learn_pattern,
+            install_draft_patterns,
             identify_rhythm,
             convert_rhythm,
             suggest_chords,

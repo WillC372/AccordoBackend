@@ -9,8 +9,9 @@
 - **Riesgo residual (leer):** el autor declara que no puede asegurar al 100 %
   el origen de todas las muestras (algunas provienen de bancos gratuitos de
   internet), aunque ninguna de paquetes comerciales, y que desde el año 2000
-  no ha recibido reclamaciones. Antes de vender ACCORDO conviene decidir si se
-  acepta ese riesgo o se sustituye por un banco con procedencia documentada.
+  no ha recibido reclamaciones. **El propietario de ACCORDO aceptó este riesgo
+  el 30/11/2026.** Si apareciera una reclamación, se sustituye el banco por uno
+  con procedencia documentada (la aplicación funciona sin él).
 - Uso en ACCORDO: cada parte se renderiza fuera de línea con rustysynth (MIT)
   usando el programa General MIDI del instrumento del catálogo (canal 10 para
   pentagramas de percusión). Si el archivo falta, las partes suenan con el

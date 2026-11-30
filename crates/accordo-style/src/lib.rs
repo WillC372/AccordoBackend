@@ -7,6 +7,7 @@
 
 pub mod arrange;
 mod convert;
+pub mod drafts;
 pub mod genres;
 pub mod identify;
 pub mod learn;
