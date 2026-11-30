@@ -206,11 +206,28 @@ fn musicxml_roundtrip_from_notation_export() {
     clar.insert_note(note(960, 1920, Step::D, 0, 5));
     p.tracks
         .push(Track::new_instrument("Clarinete en Si♭", clar));
+    // Flauta con corcheas de tresillo y negras de tresillo (2/4).
+    let mut flute = instruments::instrument("woodwinds.flute")
+        .unwrap()
+        .new_part();
+    for (i, st) in [Step::C, Step::D, Step::E].into_iter().enumerate() {
+        flute.insert_note(note(i as u64 * 320, 320, st, 0, 5));
+    }
+    for (i, st) in [Step::F, Step::G, Step::A].into_iter().enumerate() {
+        flute.insert_note(note(1920 + i as u64 * 640, 640, st, 0, 5));
+    }
+    p.tracks.push(Track::new_instrument("Flauta", flute));
     let xml = accordo_notation::musicxml::export_project(&p).unwrap();
     assert!(
         xml.contains("<transpose><diatonic>-1</diatonic><chromatic>-2</chromatic></transpose>")
     );
     assert!(xml.contains(r#"<slur type="start" number="1"/>"#));
+    assert!(xml.contains("<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>"));
+    assert_eq!(
+        xml.matches(r#"<tuplet type="start" bracket="yes"/>"#)
+            .count(),
+        2
+    );
     assert!(xml.contains(r#"<syllabic>begin</syllabic><text>Huay</text>"#));
     assert!(xml.contains(r#"<syllabic>end</syllabic><text>no</text>"#));
     let imported = musicxml::import_musicxml(xml.as_bytes()).unwrap();

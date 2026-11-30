@@ -265,7 +265,13 @@ pub fn export_project(project: &Project) -> Option<String> {
                                     s + 1
                                 );
                             }
-                            for e in &layer.events {
+                            for (ei, e) in layer.events.iter().enumerate() {
+                                let tuplet = e.tuplet.map(|t| {
+                                    let prev =
+                                        ei.checked_sub(1).and_then(|i| layer.events[i].tuplet);
+                                    let next = layer.events.get(ei + 1).and_then(|n| n.tuplet);
+                                    (prev != Some(t), next != Some(t))
+                                });
                                 if let Some(d) = e.dynamic {
                                     let _ = write!(
                                         x,
@@ -281,6 +287,7 @@ pub fn export_project(project: &Project) -> Option<String> {
                                     s + 1,
                                     layout.is_percussion_staff(s),
                                     &slur_numbers,
+                                    tuplet,
                                 );
                             }
                         }
@@ -316,12 +323,33 @@ fn write_event(
     staff: usize,
     unpitched: bool,
     slur_numbers: &std::collections::HashMap<uuid::Uuid, u8>,
+    // Tresillo: (empieza aquí, termina aquí).
+    tuplet: Option<(bool, bool)>,
 ) {
     let dots = "<dot/>".repeat(e.dots as usize);
+    let time_mod = if tuplet.is_some() {
+        "<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>"
+    } else {
+        ""
+    };
+    let mut tuplet_marks = String::new();
+    if let Some((start, stop)) = tuplet {
+        if start {
+            tuplet_marks.push_str(r#"<tuplet type="start" bracket="yes"/>"#);
+        }
+        if stop {
+            tuplet_marks.push_str(r#"<tuplet type="stop"/>"#);
+        }
+    }
     if e.notes.is_empty() {
+        let notations = if tuplet_marks.is_empty() {
+            String::new()
+        } else {
+            format!("<notations>{tuplet_marks}</notations>")
+        };
         let _ = write!(
             x,
-            "<note><rest/><duration>{}</duration><voice>{voice}</voice><type>{}</type>{dots}<staff>{staff}</staff></note>",
+            "<note><rest/><duration>{}</duration><voice>{voice}</voice><type>{}</type>{dots}{time_mod}<staff>{staff}</staff>{notations}</note>",
             e.ticks,
             note_type(e.dur)
         );
@@ -373,6 +401,7 @@ fn write_event(
         if let Accidental::Shown(a) = n.accidental {
             let _ = write!(x, "<accidental>{}</accidental>", accidental_name(a));
         }
+        x.push_str(time_mod);
         let _ = write!(x, "<staff>{staff}</staff>");
         if i == 0 {
             if let Some(b) = e.beam {
@@ -412,9 +441,17 @@ fn write_event(
                 }
             }
         }
-        if stop || start || !marks.is_empty() || fermata || !slurs.is_empty() {
+        let tuplet_here = if i == 0 { tuplet_marks.as_str() } else { "" };
+        if stop
+            || start
+            || !marks.is_empty()
+            || fermata
+            || !slurs.is_empty()
+            || !tuplet_here.is_empty()
+        {
             x.push_str("<notations>");
             x.push_str(&slurs);
+            x.push_str(tuplet_here);
             if stop {
                 x.push_str(r#"<tied type="stop"/>"#);
             }

@@ -63,6 +63,106 @@ const NOTE_VALUES: [(u64, &str, u8, u64); 13] = [
 /// - Silencios (convención de grabado): no cruzan un pulso salvo que empiecen
 ///   en él, ocupen pulsos completos y estén alineados a su propia duración;
 ///   puntillos solo en compases compuestos.
+/// Ventanas de tresillo de una capa en un compás (posiciones relativas al
+/// compás): dos pulsos con negras de tresillo, un pulso con corcheas de
+/// tresillo o medio pulso con semicorcheas de tresillo. Los compases
+/// compuestos no se analizan; otras agrupaciones (quintillos…) se aproximan.
+fn triplet_windows(points: &[u64], bar: u64, beat: u64, compound: bool) -> Vec<(u64, u64)> {
+    if compound || beat % 48 != 0 {
+        return Vec::new();
+    }
+    let inner = |w: u64, span: u64| -> Vec<u64> {
+        points
+            .iter()
+            .copied()
+            .filter(|&p| p > w && p < w + span)
+            .map(|p| p - w)
+            .collect()
+    };
+    let binary = |x: u64, span: u64| x % (span / 16) == 0;
+    let mut out: Vec<(u64, u64)> = Vec::new();
+    let mut w = 0;
+    while w + beat <= bar {
+        // Negras de tresillo: dos pulsos con todos los puntos en tercios.
+        let two = 2 * beat;
+        if w + two <= bar {
+            let pts = inner(w, two);
+            if !pts.is_empty()
+                && pts.iter().all(|&p| p % (two / 3) == 0)
+                && pts.iter().any(|&p| !binary(p, two))
+                && pts.iter().all(|&p| p != beat)
+            {
+                out.push((w, w + two));
+                w += two;
+                continue;
+            }
+        }
+        // Corcheas de tresillo: el pulso dividido en tercios.
+        let pts = inner(w, beat);
+        if !pts.is_empty()
+            && pts.iter().all(|&p| p % (beat / 3) == 0)
+            && pts.iter().any(|&p| !binary(p, beat))
+        {
+            out.push((w, w + beat));
+        } else {
+            // Semicorcheas de tresillo: cada mitad del pulso por separado.
+            let half = beat / 2;
+            for h in [w, w + half] {
+                let pts = inner(h, half);
+                if !pts.is_empty()
+                    && pts.iter().all(|&p| p % (half / 3) == 0)
+                    && pts.iter().any(|&p| !binary(p, half))
+                {
+                    out.push((h, h + half));
+                }
+            }
+        }
+        w += beat;
+    }
+    out
+}
+
+/// Como [`decompose`], pero dentro de las ventanas de tresillo escribe las
+/// figuras con su valor nominal (×3/2) y las marca con el índice de ventana.
+fn decompose_tuplets(
+    pos: u64,
+    len: u64,
+    beat: u64,
+    is_rest: bool,
+    compound: bool,
+    windows: &[(u64, u64)],
+) -> Vec<(&'static str, u8, u64, Option<usize>)> {
+    let mut out = Vec::new();
+    let (mut p, end) = (pos, pos + len);
+    while p < end {
+        if let Some((i, &(ws, we))) = windows
+            .iter()
+            .enumerate()
+            .find(|(_, w)| p >= w.0 && p < w.1)
+        {
+            let q = end.min(we);
+            let unit = (we - ws) / 3 * 3 / 2;
+            for (d, dots, t) in decompose((p - ws) * 3 / 2, (q - p) * 3 / 2, unit, is_rest, false) {
+                out.push((d, dots, t * 2 / 3, Some(i)));
+            }
+            p = q;
+        } else {
+            let next = windows
+                .iter()
+                .map(|w| w.0)
+                .filter(|&s| s > p)
+                .min()
+                .unwrap_or(u64::MAX);
+            let q = end.min(next);
+            for (d, dots, t) in decompose(p, q - p, beat, is_rest, compound) {
+                out.push((d, dots, t, None));
+            }
+            p = q;
+        }
+    }
+    out
+}
+
 fn decompose(
     mut pos: u64,
     mut len: u64,
@@ -241,6 +341,9 @@ pub struct LaidEvent {
     pub syllabic: Option<&'static str>,
     /// Ligaduras de expresión que empiezan aquí: id de la nota final.
     pub slurs: Vec<uuid::Uuid>,
+    /// Tresillo (3:2) al que pertenece la figura, numerado dentro del compás.
+    /// `dur` y `dots` son la figura escrita; `ticks`, la duración real.
+    pub tuplet: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -355,15 +458,27 @@ pub fn layout_track<'a>(project: &Project, track: &'a Track) -> Option<Layout<'a
                 let mut accidentals: HashMap<(Step, i8), i8> = HashMap::new();
                 let mut cursor = ms;
                 let mut events: Vec<LaidEvent> = Vec::new();
+                let points: Vec<u64> = in_measure
+                    .iter()
+                    .flat_map(|g| [g.start.max(ms) - ms, (g.start + g.dur).min(me) - ms])
+                    .collect();
+                let windows = triplet_windows(&points, me - ms, beat, compound);
                 for g in in_measure {
                     let s = g.start.max(ms);
                     let e = (g.start + g.dur).min(me);
                     if s > cursor {
-                        push_rests(&mut events, cursor - ms, s - cursor, beat, compound);
+                        push_rests(
+                            &mut events,
+                            cursor - ms,
+                            s - cursor,
+                            beat,
+                            compound,
+                            &windows,
+                        );
                     }
-                    let pieces = decompose(s - ms, e - s, beat, false, compound);
+                    let pieces = decompose_tuplets(s - ms, e - s, beat, false, compound, &windows);
                     let mut offset = s - g.start;
-                    for (i, (dur, dots, ticks)) in pieces.iter().enumerate() {
+                    for (i, (dur, dots, ticks, tuplet)) in pieces.iter().enumerate() {
                         let starts_before = i > 0 || g.start < ms;
                         let continues = i + 1 < pieces.len() || g.start + g.dur > me;
                         let tie = match (starts_before, continues) {
@@ -436,13 +551,21 @@ pub fn layout_track<'a>(project: &Project, track: &'a Track) -> Option<Layout<'a
                             lyric,
                             syllabic: None,
                             slurs,
+                            tuplet: *tuplet,
                         });
                         offset += ticks;
                     }
                     cursor = e;
                 }
                 if cursor < me {
-                    push_rests(&mut events, cursor - ms, me - cursor, beat, compound);
+                    push_rests(
+                        &mut events,
+                        cursor - ms,
+                        me - cursor,
+                        beat,
+                        compound,
+                        &windows,
+                    );
                 }
                 assign_beams(&mut events, beat);
                 laid_layers.push(LaidLayer {
@@ -477,9 +600,16 @@ pub fn layout_track<'a>(project: &Project, track: &'a Track) -> Option<Layout<'a
     })
 }
 
-fn push_rests(events: &mut Vec<LaidEvent>, pos: u64, len: u64, beat: u64, compound: bool) {
+fn push_rests(
+    events: &mut Vec<LaidEvent>,
+    pos: u64,
+    len: u64,
+    beat: u64,
+    compound: bool,
+    windows: &[(u64, u64)],
+) {
     let mut p = pos;
-    for (dur, dots, ticks) in decompose(pos, len, beat, true, compound) {
+    for (dur, dots, ticks, tuplet) in decompose_tuplets(pos, len, beat, true, compound, windows) {
         events.push(LaidEvent {
             pos: p,
             ticks,
@@ -492,6 +622,7 @@ fn push_rests(events: &mut Vec<LaidEvent>, pos: u64, len: u64, beat: u64, compou
             lyric: None,
             syllabic: None,
             slurs: Vec::new(),
+            tuplet,
         });
         p += ticks;
     }
@@ -545,6 +676,7 @@ fn assign_beams(events: &mut [LaidEvent], beat: u64) {
                 && fits(&events[j + 1])
                 && events[j + 1].pos / beat == events[i].pos / beat
                 && events[j + 1].pos == events[j].pos + events[j].ticks
+                && events[j + 1].tuplet == events[i].tuplet
             {
                 j += 1;
             }
@@ -656,7 +788,11 @@ pub fn render_track(project: &Project, track: &Track) -> Option<ScoreRender> {
                 if layer.whole_rest {
                     mei.push_str("<mRest/>");
                 }
-                for e in &layer.events {
+                for (ei, e) in layer.events.iter().enumerate() {
+                    let prev_tuplet = ei.checked_sub(1).and_then(|i| layer.events[i].tuplet);
+                    if e.tuplet.is_some() && e.tuplet != prev_tuplet {
+                        mei.push_str(r#"<tuplet num="3" numbase="2">"#);
+                    }
                     if e.beam == Some(BeamRole::Begin) {
                         mei.push_str("<beam>");
                     }
@@ -691,6 +827,10 @@ pub fn render_track(project: &Project, track: &Track) -> Option<ScoreRender> {
                     }
                     if e.beam == Some(BeamRole::End) {
                         mei.push_str("</beam>");
+                    }
+                    let next_tuplet = layer.events.get(ei + 1).and_then(|n| n.tuplet);
+                    if e.tuplet.is_some() && e.tuplet != next_tuplet {
+                        mei.push_str("</tuplet>");
                     }
                 }
                 mei.push_str("</layer>");

@@ -315,3 +315,91 @@ fn slurs_and_hyphenated_syllables() {
     let (p, t) = project_with("strings.violin", vec![lone]);
     assert!(!render_track(&p, &t).unwrap().mei.contains("<slur"));
 }
+
+#[test]
+fn triplets_are_detected_and_written() {
+    // 4/4: corcheas de tresillo en el pulso 1, negra, y negras de tresillo en
+    // la segunda mitad; compás 2: tresillo con silencio en medio.
+    let (p, t) = project_with(
+        "strings.violin",
+        vec![
+            note(0, 320, Step::C, 0, 5),
+            note(320, 320, Step::D, 0, 5),
+            note(640, 320, Step::E, 0, 5),
+            note(960, 960, Step::F, 0, 5),
+            note(1920, 640, Step::G, 0, 5),
+            note(2560, 640, Step::A, 0, 5),
+            note(3200, 640, Step::B, 0, 5),
+            note(3840, 320, Step::C, 0, 5),
+            note(4480, 320, Step::E, 0, 5),
+        ],
+    );
+    let r = render_track(&p, &t).unwrap();
+    let m1 = measure(&r.mei, 1);
+    assert_eq!(count(m1, r#"<tuplet num="3" numbase="2">"#), 2, "{m1}");
+    assert_eq!(count(m1, "</tuplet>"), 2, "{m1}");
+    // Primer tresillo: tres corcheas con barra dentro del tresillo.
+    let first = &m1[m1.find("<tuplet").unwrap()..m1.find("</tuplet>").unwrap()];
+    assert_eq!(count(first, r#"dur="8""#), 3, "{first}");
+    assert!(
+        first.contains("<beam>") && first.contains("</beam>"),
+        "{first}"
+    );
+    // Segundo: tres negras.
+    let second_start = m1.rfind("<tuplet").unwrap();
+    let second = &m1[second_start..m1.rfind("</tuplet>").unwrap()];
+    assert_eq!(count(second, r#"dur="4""#), 3, "{second}");
+    // Compás 2: nota, silencio y nota de tresillo; luego el resto del compás.
+    let m2 = measure(&r.mei, 2);
+    let t2 = &m2[m2.find("<tuplet").unwrap()..m2.find("</tuplet>").unwrap()];
+    assert!(t2.contains(r#"<rest dur="8"/>"#), "{t2}");
+    assert_eq!(count(t2, r#"dur="8""#), 3, "{t2}");
+    // La disposición conserva las duraciones reales.
+    let layout = layout_track(&p, &t).unwrap();
+    for m in &layout.measures {
+        for staff in &m.staves {
+            for layer in staff.iter().filter(|l| !l.whole_rest) {
+                assert_eq!(
+                    layer.events.iter().map(|e| e.ticks).sum::<u64>(),
+                    m.end - m.start
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn sixteenth_triplets_use_half_beat_brackets() {
+    // Tres semicorcheas de tresillo y una corchea normal en el mismo pulso.
+    let (p, t) = project_with(
+        "strings.violin",
+        vec![
+            note(0, 160, Step::C, 0, 5),
+            note(160, 160, Step::D, 0, 5),
+            note(320, 160, Step::E, 0, 5),
+            note(480, 480, Step::F, 0, 5),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let m1 = measure(&render_track(&p, &t).unwrap().mei, 1).to_owned();
+    let tup = &m1[m1.find("<tuplet").unwrap()..m1.find("</tuplet>").unwrap()];
+    assert_eq!(count(tup, r#"dur="16""#), 3, "{m1}");
+    // La corchea queda fuera del tresillo y sin puntillo.
+    let after = &m1[m1.find("</tuplet>").unwrap()..];
+    assert!(after.contains(r#"pname="f" oct="5" dur="8""#), "{m1}");
+    assert!(!m1.contains("dots="), "{m1}");
+}
+
+#[test]
+fn binary_rhythms_have_no_tuplets() {
+    let (p, t) = project_with(
+        "strings.violin",
+        vec![
+            note(0, 480, Step::C, 0, 5),
+            note(480, 240, Step::D, 0, 5),
+            note(720, 240, Step::E, 0, 5),
+        ],
+    );
+    assert!(!render_track(&p, &t).unwrap().mei.contains("<tuplet"));
+}

@@ -23,6 +23,7 @@ pub struct MidiNote {
 
 /// Cola tras la última nota para que se apaguen las colas de las muestras.
 const RELEASE_SECONDS: f64 = 2.0;
+const MASTER_VOLUME: f32 = 1.5;
 /// Canal MIDI de percusión General MIDI (10, base 0 = 9).
 const DRUM_CHANNEL: i32 = 9;
 
@@ -53,6 +54,9 @@ impl SoundFontBank {
         let settings = SynthesizerSettings::new(sample_rate as i32);
         let mut synth = Synthesizer::new(&self.sound_font, &settings)
             .map_err(|e| AudioError::Device(format!("synthesizer: {e:?}")))?;
+        // Volumen maestro de rustysynth (0,5 por defecto): se sube para que
+        // las partes queden a un nivel parecido al del audio importado.
+        synth.set_master_volume(MASTER_VOLUME);
         let channel = if percussion { DRUM_CHANNEL } else { 0 };
         if !percussion {
             synth.process_midi_message(channel, 0xC0, program.min(127) as i32, 0);
