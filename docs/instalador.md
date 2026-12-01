@@ -8,7 +8,7 @@ El flujo **Instalador Windows** (`.github/workflows/installer.yml`) produce un i
 2. Pulsa **Run workflow** (puedes indicar una rama de AccordoFrontend; por defecto `main`).
 3. Al terminar, descarga el artefacto `accordo-windows-installers`.
 
-También se ejecuta automáticamente al crear una etiqueta `v*` (por ejemplo `v0.1.0`).
+Solo se ejecuta a mano: desde el 01/12/2026, por decisión del propietario (no se distribuye instalador por ahora), crear una etiqueta de versión ya no lo dispara.
 
 ## Acceso a AccordoFrontend (privado)
 

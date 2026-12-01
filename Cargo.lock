@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "accordo-ai"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accordo-audio",
  "rustfft",
@@ -15,7 +15,7 @@ dependencies = [
 
 [[package]]
 name = "accordo-analysis"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accordo-domain",
  "rustfft",
@@ -25,7 +25,7 @@ dependencies = [
 
 [[package]]
 name = "accordo-audio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arc-swap",
  "cpal",
@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "accordo-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accordo-ai",
  "accordo-analysis",
@@ -62,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "accordo-domain"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "serde",
@@ -73,7 +73,7 @@ dependencies = [
 
 [[package]]
 name = "accordo-interop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accordo-domain",
  "accordo-notation",
@@ -88,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "accordo-notation"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accordo-domain",
  "uuid",
@@ -96,7 +96,7 @@ dependencies = [
 
 [[package]]
 name = "accordo-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accordo-domain",
  "flate2",
@@ -112,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "accordo-style"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accordo-analysis",
  "accordo-domain",

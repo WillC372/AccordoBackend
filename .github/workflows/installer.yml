@@ -12,8 +12,6 @@ on:
       frontend_ref:
         description: Rama, etiqueta o commit de AccordoFrontend
         default: main
-  push:
-    tags: ["v*"]
 
 jobs:
   windows-installer:
