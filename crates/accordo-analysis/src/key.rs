@@ -43,6 +43,11 @@ pub fn tonic_pc(k: &KeySignature) -> u8 {
     (base + alter as i32).rem_euclid(12) as u8
 }
 
+/// Mismo modo y armaduras vecinas (p. ej. Re menor y La menor).
+fn fifth_apart(a: &KeySignature, b: &KeySignature) -> bool {
+    a.mode == b.mode && (a.fifths - b.fifths).abs() == 1
+}
+
 fn relative(a: &KeySignature, b: &KeySignature) -> bool {
     a.fifths == b.fifths && a.mode != b.mode
 }
@@ -75,41 +80,40 @@ pub fn key_report(
     let first = cands.first()?.clone();
     let mut chosen: KeyCandidate = first.clone();
     let mut lines = Vec::new();
-    // Relativas casi empatadas: decide la nota de reposo del bajo.
-    let rel = cands
+    // Rivales casi empatados que se confunden a menudo: relativas (mismas
+    // notas) o a una quinta (tónica y dominante). Decide la nota de reposo
+    // del bajo al final.
+    let rival = cands
         .iter()
         .skip(1)
         .take(3)
-        .find(|c| relative(&c.key, &first.key))
+        .find(|c| {
+            first.correlation - c.correlation < 0.08
+                && (relative(&c.key, &first.key) || fifth_apart(&c.key, &first.key))
+        })
         .cloned();
-    if let Some(r) = &rel {
-        let close = first.correlation - r.correlation < 0.08;
-        if close {
-            match final_bass {
-                Some(pc) if pc == tonic_pc(&r.key) => {
-                    lines.push(format!(
-                        "{} y {} usan las mismas notas y quedan casi empatadas; el bajo termina en {}, la tónica de {}: se elige {}.",
-                        first.key.name_es(),
-                        r.key.name_es(),
-                        PCS[pc as usize],
-                        r.key.name_es(),
-                        r.key.name_es()
-                    ));
-                    chosen = r.clone();
-                }
-                Some(pc) if pc == tonic_pc(&first.key) => lines.push(format!(
-                    "{} y {} usan las mismas notas y quedan casi empatadas; el bajo termina en {}, la tónica de {}.",
-                    first.key.name_es(),
-                    r.key.name_es(),
-                    PCS[pc as usize],
-                    first.key.name_es()
-                )),
-                _ => lines.push(format!(
-                    "{} y {} usan las mismas notas y quedan casi empatadas; el final no deja clara la nota de reposo, así que podría ser cualquiera de las dos.",
-                    first.key.name_es(),
-                    r.key.name_es()
-                )),
+    if let Some(r) = &rival {
+        let why = if relative(&r.key, &first.key) {
+            "usan las mismas notas"
+        } else {
+            "están a una quinta (la tónica y la dominante se confunden)"
+        };
+        let (a, b) = (first.key.name_es(), r.key.name_es());
+        match final_bass {
+            Some(pc) if pc == tonic_pc(&r.key) => {
+                lines.push(format!(
+                    "{a} y {b} {why} y quedan casi empatadas; el bajo termina en {}, la tónica de {b}: se elige {b}.",
+                    PCS[pc as usize]
+                ));
+                chosen = r.clone();
             }
+            Some(pc) if pc == tonic_pc(&first.key) => lines.push(format!(
+                "{a} y {b} {why} y quedan casi empatadas; el bajo termina en {}, la tónica de {a}.",
+                PCS[pc as usize]
+            )),
+            _ => lines.push(format!(
+                "{a} y {b} {why} y quedan casi empatadas; el final no deja clara la nota de reposo, así que podría ser cualquiera de las dos."
+            )),
         }
     }
     let margin = cands
@@ -273,6 +277,29 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("podría ser cualquiera"))
         );
+    }
+
+    #[test]
+    fn keys_a_fifth_apart_are_decided_by_the_final_bass_note() {
+        // Notas de Re menor y Sol menor mezcladas: casi empate.
+        let mut p = [0.2; 12];
+        for (pc, w) in [
+            (2, 5.0),
+            (7, 5.0),
+            (9, 3.5),
+            (10, 3.5),
+            (5, 3.0),
+            (0, 2.5),
+            (4, 1.5),
+            (3, 1.5),
+        ] {
+            p[pc] = w;
+        }
+        let re = key_report(&p, 0.0, None, Some(2)).unwrap();
+        let sol = key_report(&p, 0.0, None, Some(7)).unwrap();
+        assert_eq!(re.name, "Re menor", "{:?}", re.explanation);
+        assert_eq!(sol.name, "Sol menor", "{:?}", sol.explanation);
+        assert!(re.explanation.iter().any(|l| l.contains("a una quinta")));
     }
 
     #[test]

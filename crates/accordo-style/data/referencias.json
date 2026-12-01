@@ -1,0 +1,1935 @@
+[
+  {
+    "id": "0acc0de0-0000-4000-8000-000000000003",
+    "name": "Referencia ACCORDO",
+    "genre": "Albazo",
+    "genre_id": "albazo",
+    "meter": {
+      "numerator": 6,
+      "denominator": 8
+    },
+    "bars": 1,
+    "bass": [
+      {
+        "at": 0,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 107
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 80
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 80
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 77
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 95
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 81
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 89
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 87
+      },
+      {
+        "at": 1920,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 94
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 80
+      },
+      {
+        "at": 2400,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 82
+      },
+      {
+        "at": 2640,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 77
+      }
+    ],
+    "harmony": [
+      {
+        "at": 0,
+        "dur": 2400,
+        "velocity": 106
+      },
+      {
+        "at": 2400,
+        "dur": 480,
+        "velocity": 98
+      }
+    ],
+    "percussion": [
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 36,
+        "velocity": 96
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "key": 36,
+        "velocity": 87
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "key": 36,
+        "velocity": 97
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "key": 36,
+        "velocity": 84
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "key": 36,
+        "velocity": 91
+      },
+      {
+        "at": 1920,
+        "dur": 240,
+        "key": 36,
+        "velocity": 94
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "key": 36,
+        "velocity": 81
+      },
+      {
+        "at": 2400,
+        "dur": 240,
+        "key": 36,
+        "velocity": 92
+      },
+      {
+        "at": 2640,
+        "dur": 240,
+        "key": 36,
+        "velocity": 85
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "key": 38,
+        "velocity": 102
+      }
+    ],
+    "source": "albazo.m4a",
+    "validated": false,
+    "notes": "Plantilla de referencia aprendida por ACCORDO de tu grabación «albazo.m4a» (170 s), sin validar. Compás 6/8, de tu descripción del ritmo. Pulso ≈103 por minuto; 222 ciclos analizados; el 66 % de los ataques cae en la rejilla. Se conservaron los golpes que aparecen en al menos el 25 % de los ciclos. Constancia por capa: bombo 33 %, caja 27 %, bajo 48 %, acorde 37 % (sin golpes constantes de platillos). Validación por mitades de la grabación (aprender con una mitad y reconocer la otra entre las 12 plantillas): no se reconoció en ninguna mitad: es poco fiable. Revísala con un músico antes de darla por buena."
+  },
+  {
+    "id": "0acc0de0-0000-4000-8000-000000000000",
+    "name": "Referencia ACCORDO",
+    "genre": "Bambuco sureño (son sureño)",
+    "genre_id": "bambuco_sureno",
+    "meter": {
+      "numerator": 6,
+      "denominator": 8
+    },
+    "bars": 1,
+    "bass": [
+      {
+        "at": 0,
+        "dur": 240,
+        "degree": "third",
+        "velocity": 96
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "degree": "third",
+        "velocity": 91
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 89
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 91
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 90
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "degree": "third",
+        "velocity": 90
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "degree": "third",
+        "velocity": 94
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "degree": "third",
+        "velocity": 91
+      },
+      {
+        "at": 1920,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 91
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "degree": "third",
+        "velocity": 96
+      },
+      {
+        "at": 2400,
+        "dur": 240,
+        "degree": "third",
+        "velocity": 89
+      },
+      {
+        "at": 2640,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 92
+      }
+    ],
+    "harmony": [
+      {
+        "at": 2160,
+        "dur": 720,
+        "velocity": 108
+      }
+    ],
+    "percussion": [
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 36,
+        "velocity": 94
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "key": 36,
+        "velocity": 84
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "key": 36,
+        "velocity": 82
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "key": 36,
+        "velocity": 91
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "key": 36,
+        "velocity": 87
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "key": 36,
+        "velocity": 86
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "key": 36,
+        "velocity": 90
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "key": 36,
+        "velocity": 85
+      },
+      {
+        "at": 1920,
+        "dur": 240,
+        "key": 36,
+        "velocity": 85
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "key": 36,
+        "velocity": 99
+      },
+      {
+        "at": 2400,
+        "dur": 240,
+        "key": 36,
+        "velocity": 83
+      },
+      {
+        "at": 2640,
+        "dur": 240,
+        "key": 36,
+        "velocity": 84
+      }
+    ],
+    "source": "bambuco_sureno.m4a",
+    "validated": false,
+    "notes": "Plantilla de referencia aprendida por ACCORDO de tu grabación «bambuco_sureno.m4a» (220 s), sin validar. Compás 6/8, de tu descripción del ritmo. Pulso ≈93 por minuto; 295 ciclos analizados; el 56 % de los ataques cae en la rejilla. Se conservaron los golpes que aparecen en al menos el 25 % de los ciclos. Constancia por capa: bombo 41 %, bajo 47 %, acorde 37 % (sin golpes constantes de caja, platillos). Validación por mitades de la grabación (aprender con una mitad y reconocer la otra entre las 12 plantillas): no se reconoció en ninguna mitad: es poco fiable. Revísala con un músico antes de darla por buena."
+  },
+  {
+    "id": "0acc0de0-0000-4000-8000-000000000004",
+    "name": "Referencia ACCORDO",
+    "genre": "Capishca",
+    "genre_id": "capishca",
+    "meter": {
+      "numerator": 6,
+      "denominator": 8
+    },
+    "bars": 1,
+    "bass": [
+      {
+        "at": 0,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 103
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 77
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 76
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "degree": "third",
+        "velocity": 102
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "degree": "third",
+        "velocity": 78
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 77
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "degree": "third",
+        "velocity": 103
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 78
+      },
+      {
+        "at": 1920,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 78
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "degree": "third",
+        "velocity": 100
+      },
+      {
+        "at": 2400,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 75
+      },
+      {
+        "at": 2640,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 78
+      }
+    ],
+    "harmony": [
+      {
+        "at": 0,
+        "dur": 720,
+        "velocity": 105
+      },
+      {
+        "at": 720,
+        "dur": 720,
+        "velocity": 106
+      },
+      {
+        "at": 1440,
+        "dur": 720,
+        "velocity": 107
+      },
+      {
+        "at": 2160,
+        "dur": 720,
+        "velocity": 106
+      }
+    ],
+    "percussion": [
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 36,
+        "velocity": 102
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "key": 36,
+        "velocity": 104
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "key": 36,
+        "velocity": 104
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "key": 36,
+        "velocity": 90
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "key": 36,
+        "velocity": 103
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "key": 42,
+        "velocity": 103
+      }
+    ],
+    "source": "capishca.m4a",
+    "validated": false,
+    "notes": "Plantilla de referencia aprendida por ACCORDO de tu grabación «capishca.m4a» (199 s), sin validar. Compás 6/8, de tu descripción del ritmo. Pulso ≈85 por minuto; 217 ciclos analizados; el 61 % de los ataques cae en la rejilla. Se conservaron los golpes que aparecen en al menos el 25 % de los ciclos. Constancia por capa: bombo 67 %, platillos 28 %, bajo 50 %, acorde 63 % (sin golpes constantes de caja). Validación por mitades de la grabación (aprender con una mitad y reconocer la otra entre las 12 plantillas): se reconoció en las dos mitades. Revísala con un músico antes de darla por buena."
+  },
+  {
+    "id": "0acc0de0-0000-4000-8000-000000000008",
+    "name": "Referencia ACCORDO",
+    "genre": "Chicha",
+    "genre_id": "chicha",
+    "meter": {
+      "numerator": 6,
+      "denominator": 8
+    },
+    "bars": 1,
+    "bass": [
+      {
+        "at": 0,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 103
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 74
+      },
+      {
+        "at": 480,
+        "dur": 480,
+        "degree": "root",
+        "velocity": 75
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 105
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 74
+      },
+      {
+        "at": 1440,
+        "dur": 480,
+        "degree": "root",
+        "velocity": 80
+      },
+      {
+        "at": 1920,
+        "dur": 480,
+        "degree": "fifth",
+        "velocity": 103
+      },
+      {
+        "at": 2400,
+        "dur": 480,
+        "degree": "root",
+        "velocity": 77
+      }
+    ],
+    "harmony": [
+      {
+        "at": 0,
+        "dur": 480,
+        "velocity": 90
+      },
+      {
+        "at": 480,
+        "dur": 480,
+        "velocity": 101
+      },
+      {
+        "at": 960,
+        "dur": 480,
+        "velocity": 88
+      },
+      {
+        "at": 1440,
+        "dur": 480,
+        "velocity": 104
+      },
+      {
+        "at": 1920,
+        "dur": 480,
+        "velocity": 89
+      },
+      {
+        "at": 2400,
+        "dur": 480,
+        "velocity": 104
+      }
+    ],
+    "percussion": [
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 36,
+        "velocity": 94
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "key": 36,
+        "velocity": 94
+      },
+      {
+        "at": 1920,
+        "dur": 240,
+        "key": 36,
+        "velocity": 96
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "key": 38,
+        "velocity": 78
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "key": 38,
+        "velocity": 79
+      },
+      {
+        "at": 2400,
+        "dur": 240,
+        "key": 38,
+        "velocity": 80
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "key": 42,
+        "velocity": 80
+      }
+    ],
+    "source": "chicha.m4a",
+    "validated": false,
+    "notes": "Plantilla de referencia aprendida por ACCORDO de tu grabación «chicha.m4a» (239 s), sin validar. Compás 6/8 medido en la grabación, porque tu descripción no lo indica (claridad: 6/8 0.62, 3/4 0.47, 2/4 0.47). Pulso ≈98 por minuto; 297 ciclos analizados; el 85 % de los ataques cae en la rejilla. Se conservaron los golpes que aparecen en al menos el 25 % de los ciclos. Constancia por capa: bombo 97 %, caja 39 %, platillos 26 %, bajo 60 %, acorde 49 %. Validación por mitades de la grabación (aprender con una mitad y reconocer la otra entre las 12 plantillas): se reconoció en las dos mitades. Revísala con un músico antes de darla por buena."
+  },
+  {
+    "id": "0acc0de0-0000-4000-8000-000000000006",
+    "name": "Referencia ACCORDO",
+    "genre": "Cumbia caucana",
+    "genre_id": "cumbia_caucana",
+    "meter": {
+      "numerator": 2,
+      "denominator": 4
+    },
+    "bars": 1,
+    "bass": [
+      {
+        "at": 0,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 98
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 76
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 82
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 85
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 93
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 76
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 97
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 78
+      }
+    ],
+    "harmony": [
+      {
+        "at": 0,
+        "dur": 480,
+        "velocity": 93
+      },
+      {
+        "at": 480,
+        "dur": 480,
+        "velocity": 107
+      },
+      {
+        "at": 960,
+        "dur": 480,
+        "velocity": 91
+      },
+      {
+        "at": 1440,
+        "dur": 480,
+        "velocity": 105
+      }
+    ],
+    "percussion": [
+      {
+        "at": 240,
+        "dur": 240,
+        "key": 36,
+        "velocity": 79
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "key": 36,
+        "velocity": 101
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "key": 36,
+        "velocity": 79
+      },
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 38,
+        "velocity": 108
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "key": 38,
+        "velocity": 97
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "key": 38,
+        "velocity": 106
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "key": 38,
+        "velocity": 101
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "key": 42,
+        "velocity": 86
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "key": 42,
+        "velocity": 90
+      }
+    ],
+    "source": "cumbia_caucana.m4a",
+    "validated": false,
+    "notes": "Plantilla de referencia aprendida por ACCORDO de tu grabación «cumbia_caucana.m4a» (204 s), sin validar. Compás 2/4, de tu descripción del ritmo. Pulso ≈103 por minuto; 272 ciclos analizados; el 68 % de los ataques cae en la rejilla. Se conservaron los golpes que aparecen en al menos el 25 % de los ciclos. Constancia por capa: bombo 27 %, caja 62 %, platillos 59 %, bajo 59 %, acorde 48 %. Validación por mitades de la grabación (aprender con una mitad y reconocer la otra entre las 12 plantillas): se reconoció en las dos mitades. Revísala con un músico antes de darla por buena."
+  },
+  {
+    "id": "0acc0de0-0000-4000-8000-000000000005",
+    "name": "Referencia ACCORDO",
+    "genre": "Currulao",
+    "genre_id": "currulao",
+    "meter": {
+      "numerator": 6,
+      "denominator": 8
+    },
+    "bars": 1,
+    "bass": [
+      {
+        "at": 0,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 100
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 82
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 86
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 93
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 87
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 79
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 98
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 81
+      },
+      {
+        "at": 1920,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 86
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 92
+      },
+      {
+        "at": 2400,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 85
+      },
+      {
+        "at": 2640,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 79
+      }
+    ],
+    "harmony": [
+      {
+        "at": 0,
+        "dur": 720,
+        "velocity": 106
+      },
+      {
+        "at": 720,
+        "dur": 720,
+        "velocity": 101
+      },
+      {
+        "at": 1440,
+        "dur": 720,
+        "velocity": 101
+      },
+      {
+        "at": 2160,
+        "dur": 720,
+        "velocity": 98
+      }
+    ],
+    "percussion": [
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 36,
+        "velocity": 94
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "key": 36,
+        "velocity": 80
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "key": 36,
+        "velocity": 88
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "key": 36,
+        "velocity": 93
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "key": 36,
+        "velocity": 89
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "key": 36,
+        "velocity": 94
+      },
+      {
+        "at": 1920,
+        "dur": 240,
+        "key": 36,
+        "velocity": 87
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "key": 36,
+        "velocity": 92
+      },
+      {
+        "at": 2400,
+        "dur": 240,
+        "key": 36,
+        "velocity": 88
+      },
+      {
+        "at": 2640,
+        "dur": 240,
+        "key": 36,
+        "velocity": 82
+      },
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 38,
+        "velocity": 98
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "key": 38,
+        "velocity": 98
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "key": 38,
+        "velocity": 98
+      }
+    ],
+    "source": "currulao-checo_acosta.m4a",
+    "validated": false,
+    "notes": "Plantilla de referencia aprendida por ACCORDO de tu grabación «currulao-checo_acosta.m4a» (210 s), sin validar. Compás 6/8, de tu descripción del ritmo. Pulso ≈107 por minuto; 276 ciclos analizados; el 65 % de los ataques cae en la rejilla. Se conservaron los golpes que aparecen en al menos el 25 % de los ciclos. Constancia por capa: bombo 40 %, caja 32 %, bajo 53 %, acorde 38 % (sin golpes constantes de platillos). Validación por mitades de la grabación (aprender con una mitad y reconocer la otra entre las 12 plantillas): se reconoció en una de las dos mitades. Revísala con un músico antes de darla por buena."
+  },
+  {
+    "id": "0acc0de0-0000-4000-8000-000000000007",
+    "name": "Referencia ACCORDO",
+    "genre": "Merengue",
+    "genre_id": "merengue",
+    "meter": {
+      "numerator": 2,
+      "denominator": 4
+    },
+    "bars": 1,
+    "bass": [
+      {
+        "at": 0,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 100
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 76
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 85
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "degree": "third",
+        "velocity": 84
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 97
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 77
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 85
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 83
+      }
+    ],
+    "harmony": [
+      {
+        "at": 0,
+        "dur": 480,
+        "velocity": 91
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "velocity": 96
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "velocity": 102
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "velocity": 93
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "velocity": 97
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "velocity": 95
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "velocity": 101
+      }
+    ],
+    "percussion": [
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 36,
+        "velocity": 99
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "key": 36,
+        "velocity": 97
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "key": 36,
+        "velocity": 102
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "key": 36,
+        "velocity": 97
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "key": 38,
+        "velocity": 85
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "key": 38,
+        "velocity": 87
+      },
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 42,
+        "velocity": 103
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "key": 42,
+        "velocity": 104
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "key": 42,
+        "velocity": 106
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "key": 42,
+        "velocity": 101
+      }
+    ],
+    "source": "merengue.m4a",
+    "validated": false,
+    "notes": "Plantilla de referencia aprendida por ACCORDO de tu grabación «merengue.m4a» (280 s), sin validar. Compás 2/4, de tu descripción del ritmo. Pulso ≈85 por minuto; 307 ciclos analizados; el 64 % de los ataques cae en la rejilla. Se conservaron los golpes que aparecen en al menos el 25 % de los ciclos. Constancia por capa: bombo 56 %, caja 41 %, platillos 35 %, bajo 61 %, acorde 51 %. Validación por mitades de la grabación (aprender con una mitad y reconocer la otra entre las 12 plantillas): se reconoció en las dos mitades. Revísala con un músico antes de darla por buena."
+  },
+  {
+    "id": "0acc0de0-0000-4000-8000-000000000002",
+    "name": "Referencia ACCORDO",
+    "genre": "Pasacalle",
+    "genre_id": "pasacalle",
+    "meter": {
+      "numerator": 2,
+      "denominator": 4
+    },
+    "bars": 1,
+    "bass": [
+      {
+        "at": 0,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 102
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 77
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 81
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 75
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 102
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 80
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 80
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 75
+      }
+    ],
+    "harmony": [
+      {
+        "at": 0,
+        "dur": 960,
+        "velocity": 102
+      },
+      {
+        "at": 960,
+        "dur": 480,
+        "velocity": 101
+      },
+      {
+        "at": 1440,
+        "dur": 480,
+        "velocity": 103
+      }
+    ],
+    "percussion": [
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 38,
+        "velocity": 96
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "key": 38,
+        "velocity": 95
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "key": 38,
+        "velocity": 99
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "key": 38,
+        "velocity": 94
+      }
+    ],
+    "source": "pasacalle.m4a",
+    "validated": false,
+    "notes": "Plantilla de referencia aprendida por ACCORDO de tu grabación «pasacalle.m4a» (166 s), sin validar. Compás 2/4, de tu descripción del ritmo. Pulso ≈133 por minuto; 301 ciclos analizados; el 80 % de los ataques cae en la rejilla. Se conservaron los golpes que aparecen en al menos el 25 % de los ciclos. Constancia por capa: caja 49 %, bajo 55 %, acorde 48 % (sin golpes constantes de bombo, platillos). Validación por mitades de la grabación (aprender con una mitad y reconocer la otra entre las 12 plantillas): se reconoció en una de las dos mitades. Revísala con un músico antes de darla por buena."
+  },
+  {
+    "id": "0acc0de0-0000-4000-8000-00000000000a",
+    "name": "Referencia ACCORDO",
+    "genre": "Ritmo guaraca",
+    "genre_id": "ritmo_guaraca",
+    "meter": {
+      "numerator": 6,
+      "denominator": 8
+    },
+    "bars": 1,
+    "bass": [
+      {
+        "at": 0,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 105
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 78
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 78
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 77
+      },
+      {
+        "at": 960,
+        "dur": 480,
+        "degree": "root",
+        "velocity": 74
+      },
+      {
+        "at": 1440,
+        "dur": 480,
+        "degree": "fifth",
+        "velocity": 105
+      },
+      {
+        "at": 1920,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 75
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 72
+      },
+      {
+        "at": 2400,
+        "dur": 480,
+        "degree": "root",
+        "velocity": 75
+      }
+    ],
+    "harmony": [
+      {
+        "at": 0,
+        "dur": 1440,
+        "velocity": 102
+      },
+      {
+        "at": 1440,
+        "dur": 1440,
+        "velocity": 102
+      }
+    ],
+    "percussion": [
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 36,
+        "velocity": 102
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "key": 36,
+        "velocity": 82
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "key": 36,
+        "velocity": 83
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "key": 36,
+        "velocity": 104
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "key": 36,
+        "velocity": 81
+      },
+      {
+        "at": 2640,
+        "dur": 240,
+        "key": 36,
+        "velocity": 82
+      },
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 38,
+        "velocity": 97
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "key": 38,
+        "velocity": 100
+      }
+    ],
+    "source": "ritmo_guaraca.m4a",
+    "validated": false,
+    "notes": "Plantilla de referencia aprendida por ACCORDO de tu grabación «ritmo_guaraca.m4a» (231 s), sin validar. Compás 6/8 medido en la grabación, porque tu descripción no lo indica (claridad: 6/8 0.43, 3/4 0.40, 2/4 0.39). Pulso ≈118 por minuto; 360 ciclos analizados; el 61 % de los ataques cae en la rejilla. Se conservaron los golpes que aparecen en al menos el 25 % de los ciclos. Constancia por capa: bombo 36 %, caja 37 %, bajo 44 %, acorde 55 % (sin golpes constantes de platillos). Validación por mitades de la grabación (aprender con una mitad y reconocer la otra entre las 12 plantillas): se reconoció en una de las dos mitades. Revísala con un músico antes de darla por buena."
+  },
+  {
+    "id": "0acc0de0-0000-4000-8000-000000000001",
+    "name": "Referencia ACCORDO",
+    "genre": "San Juan (sanjuanito)",
+    "genre_id": "sanjuanito",
+    "meter": {
+      "numerator": 2,
+      "denominator": 4
+    },
+    "bars": 1,
+    "bass": [
+      {
+        "at": 0,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 100
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 84
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 90
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 82
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "degree": "third",
+        "velocity": 101
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "degree": "third",
+        "velocity": 84
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 91
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "degree": "third",
+        "velocity": 82
+      }
+    ],
+    "harmony": [
+      {
+        "at": 0,
+        "dur": 240,
+        "velocity": 100
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "velocity": 99
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "velocity": 97
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "velocity": 93
+      },
+      {
+        "at": 960,
+        "dur": 480,
+        "velocity": 101
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "velocity": 99
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "velocity": 95
+      }
+    ],
+    "percussion": [
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 38,
+        "velocity": 101
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "key": 38,
+        "velocity": 95
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "key": 38,
+        "velocity": 98
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "key": 38,
+        "velocity": 98
+      },
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 42,
+        "velocity": 101
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "key": 42,
+        "velocity": 93
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "key": 42,
+        "velocity": 82
+      }
+    ],
+    "source": "sanjuanito.m4a",
+    "validated": false,
+    "notes": "Plantilla de referencia aprendida por ACCORDO de tu grabación «sanjuanito.m4a» (163 s), sin validar. Compás 2/4, de tu descripción del ritmo. Pulso ≈115 por minuto; 253 ciclos analizados; el 77 % de los ataques cae en la rejilla. Se conservaron los golpes que aparecen en al menos el 25 % de los ciclos. Constancia por capa: caja 65 %, platillos 29 %, bajo 57 %, acorde 54 % (sin golpes constantes de bombo). Validación por mitades de la grabación (aprender con una mitad y reconocer la otra entre las 12 plantillas): se reconoció en las dos mitades. Revísala con un músico antes de darla por buena."
+  },
+  {
+    "id": "0acc0de0-0000-4000-8000-000000000009",
+    "name": "Referencia ACCORDO",
+    "genre": "Tonada",
+    "genre_id": "tonada",
+    "meter": {
+      "numerator": 3,
+      "denominator": 4
+    },
+    "bars": 1,
+    "bass": [
+      {
+        "at": 0,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 81
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 105
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 78
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 93
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 90
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 90
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 84
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 102
+      },
+      {
+        "at": 1920,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 79
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 97
+      },
+      {
+        "at": 2400,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 85
+      },
+      {
+        "at": 2640,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 90
+      }
+    ],
+    "harmony": [
+      {
+        "at": 0,
+        "dur": 240,
+        "velocity": 95
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "velocity": 109
+      },
+      {
+        "at": 480,
+        "dur": 480,
+        "velocity": 103
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "velocity": 106
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "velocity": 98
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "velocity": 94
+      },
+      {
+        "at": 1680,
+        "dur": 480,
+        "velocity": 106
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "velocity": 94
+      },
+      {
+        "at": 2400,
+        "dur": 480,
+        "velocity": 110
+      }
+    ],
+    "percussion": [
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 36,
+        "velocity": 90
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "key": 36,
+        "velocity": 99
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "key": 36,
+        "velocity": 84
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "key": 36,
+        "velocity": 81
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "key": 36,
+        "velocity": 95
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "key": 36,
+        "velocity": 91
+      },
+      {
+        "at": 1920,
+        "dur": 240,
+        "key": 36,
+        "velocity": 84
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "key": 36,
+        "velocity": 89
+      },
+      {
+        "at": 2400,
+        "dur": 240,
+        "key": 36,
+        "velocity": 84
+      },
+      {
+        "at": 2640,
+        "dur": 240,
+        "key": 36,
+        "velocity": 96
+      },
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 38,
+        "velocity": 104
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "key": 38,
+        "velocity": 102
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "key": 38,
+        "velocity": 104
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "key": 38,
+        "velocity": 99
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "key": 38,
+        "velocity": 104
+      },
+      {
+        "at": 0,
+        "dur": 240,
+        "key": 42,
+        "velocity": 102
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "key": 42,
+        "velocity": 86
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "key": 42,
+        "velocity": 106
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "key": 42,
+        "velocity": 101
+      },
+      {
+        "at": 1920,
+        "dur": 240,
+        "key": 42,
+        "velocity": 86
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "key": 42,
+        "velocity": 104
+      }
+    ],
+    "source": "tonada.m4a",
+    "validated": false,
+    "notes": "Plantilla de referencia aprendida por ACCORDO de tu grabación «tonada.m4a» (177 s), sin validar. Compás 3/4 medido en la grabación, porque tu descripción no lo indica (claridad: 3/4 0.43, 6/8 0.39, 2/4 0.38). Pulso ≈83 por minuto; 110 ciclos analizados; el 70 % de los ataques cae en la rejilla. Se conservaron los golpes que aparecen en al menos el 25 % de los ciclos. Constancia por capa: bombo 38 %, caja 38 %, platillos 39 %, bajo 68 %, acorde 37 %. Validación por mitades de la grabación (aprender con una mitad y reconocer la otra entre las 12 plantillas): se reconoció en una de las dos mitades. Revísala con un músico antes de darla por buena."
+  },
+  {
+    "id": "0acc0de0-0000-4000-8000-00000000000b",
+    "name": "Referencia ACCORDO",
+    "genre": "Tribal (tribal guarachero / andino)",
+    "genre_id": "tribal",
+    "meter": {
+      "numerator": 4,
+      "denominator": 4
+    },
+    "bars": 1,
+    "bass": [
+      {
+        "at": 0,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 77
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 102
+      },
+      {
+        "at": 480,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 81
+      },
+      {
+        "at": 720,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 79
+      },
+      {
+        "at": 960,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 77
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 100
+      },
+      {
+        "at": 1440,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 82
+      },
+      {
+        "at": 1680,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 79
+      },
+      {
+        "at": 1920,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 77
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 101
+      },
+      {
+        "at": 2400,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 82
+      },
+      {
+        "at": 2640,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 77
+      },
+      {
+        "at": 2880,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 75
+      },
+      {
+        "at": 3120,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 103
+      },
+      {
+        "at": 3360,
+        "dur": 240,
+        "degree": "fifth",
+        "velocity": 81
+      },
+      {
+        "at": 3600,
+        "dur": 240,
+        "degree": "root",
+        "velocity": 78
+      }
+    ],
+    "harmony": [
+      {
+        "at": 240,
+        "dur": 960,
+        "velocity": 96
+      },
+      {
+        "at": 1200,
+        "dur": 960,
+        "velocity": 94
+      },
+      {
+        "at": 2160,
+        "dur": 960,
+        "velocity": 98
+      },
+      {
+        "at": 3120,
+        "dur": 720,
+        "velocity": 100
+      }
+    ],
+    "percussion": [
+      {
+        "at": 480,
+        "dur": 240,
+        "key": 36,
+        "velocity": 80
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "key": 36,
+        "velocity": 100
+      },
+      {
+        "at": 240,
+        "dur": 240,
+        "key": 38,
+        "velocity": 101
+      },
+      {
+        "at": 1200,
+        "dur": 240,
+        "key": 38,
+        "velocity": 101
+      },
+      {
+        "at": 2160,
+        "dur": 240,
+        "key": 38,
+        "velocity": 104
+      },
+      {
+        "at": 3120,
+        "dur": 240,
+        "key": 38,
+        "velocity": 106
+      }
+    ],
+    "source": "tribal.m4a",
+    "validated": false,
+    "notes": "Plantilla de referencia aprendida por ACCORDO de tu grabación «tribal.m4a» (249 s), sin validar. Compás 4/4, de tu descripción del ritmo. Pulso ≈136 por minuto; 196 ciclos analizados; el 60 % de los ataques cae en la rejilla. Se conservaron los golpes que aparecen en al menos el 25 % de los ciclos. Constancia por capa: bombo 31 %, caja 70 %, bajo 51 %, acorde 64 % (sin golpes constantes de platillos). Validación por mitades de la grabación (aprender con una mitad y reconocer la otra entre las 12 plantillas): no se reconoció en ninguna mitad: es poco fiable. Revísala con un músico antes de darla por buena."
+  }
+]

@@ -1820,7 +1820,8 @@ impl Session {
     /// Añade a la biblioteca los borradores (sin validar) de los ritmos del
     /// catálogo. Un borrador que ya está, aunque se haya editado, se conserva.
     pub fn install_drafts(&self) -> ApiResult<DraftsInstalled> {
-        // Los borradores de ritmos quitados del catálogo se borran.
+        // Los borradores escritos a mano (sustituidos por las plantillas
+        // aprendidas de grabaciones) y los de ritmos quitados se borran.
         for id in accordo_style::drafts::RETIRED {
             self.delete_pattern(*id)?;
         }
@@ -1830,17 +1831,17 @@ impl Session {
             kept: Vec::new(),
             without: Vec::new(),
         };
-        for p in accordo_style::drafts::drafts() {
+        for p in accordo_style::drafts::references() {
             if existing.contains(&p.id) {
                 out.kept.push(p.genre.clone());
             } else {
-                self.save_pattern(&p)?;
+                self.save_pattern(p)?;
                 out.added.push(p.genre.clone());
             }
         }
-        for (id, reason) in accordo_style::drafts::WITHOUT_DRAFT {
-            let name = accordo_style::genres::genre(id).map_or(*id, |g| g.name);
-            out.without.push((name.to_owned(), (*reason).to_owned()));
+        for (id, reason) in accordo_style::drafts::without_reference() {
+            let name = accordo_style::genres::genre(id).map_or(id, |g| g.name);
+            out.without.push((name.to_owned(), reason.to_owned()));
         }
         Ok(out)
     }
@@ -4234,12 +4235,12 @@ mod tests {
     fn installs_unvalidated_drafts_without_overwriting_edits() {
         let (_dir, s) = session();
         let r = s.install_drafts().unwrap();
-        assert_eq!(r.added.len(), 10);
+        assert_eq!(r.added.len(), 12);
         assert!(r.kept.is_empty());
-        assert_eq!(r.without[0].0, "Chicha");
-        assert_eq!(r.without[1].0, "Tonada");
+        assert!(r.without.is_empty());
         let lib = s.list_patterns();
-        assert_eq!(lib.len(), 10);
+        assert_eq!(lib.len(), 12);
+        assert!(lib.iter().all(|p| p.source.is_some()));
         assert!(lib.iter().all(|p| !p.validated && p.genre_id.is_some()));
         // Un borrador editado se conserva al volver a instalarlos.
         let mut edited = lib.iter().find(|p| p.genre == "Albazo").unwrap().clone();
@@ -4247,9 +4248,9 @@ mod tests {
         s.save_pattern(&edited).unwrap();
         let r = s.install_drafts().unwrap();
         assert!(r.added.is_empty());
-        assert_eq!(r.kept.len(), 10);
+        assert_eq!(r.kept.len(), 12);
         let lib = s.list_patterns();
-        assert_eq!(lib.len(), 10);
+        assert_eq!(lib.len(), 12);
         assert_eq!(
             lib.iter().find(|p| p.id == edited.id).unwrap().notes,
             "Revisado por mí"
@@ -4257,7 +4258,7 @@ mod tests {
         // Uno borrado vuelve.
         s.delete_pattern(edited.id).unwrap();
         assert_eq!(s.install_drafts().unwrap().added, vec!["Albazo"]);
-        // Un borrador retirado (pasillo) que quedó en la biblioteca se borra.
+        // Un borrador escrito a mano que quedó en la biblioteca se borra.
         let retired = dir_pattern(&s, accordo_style::drafts::RETIRED[0]);
         assert!(retired.exists());
         s.install_drafts().unwrap();

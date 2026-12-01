@@ -253,7 +253,9 @@ pub const GENRES: &[Genre] = &[
         lead: &["strings.electric_guitar", "keys.synth_lead"],
         base: &["strings.electric_bass", "percussion.drum_machine"],
         description: "Se construye sobre escala pentatónica (mayor o menor), heredada del huayno andino. Su línea melódica es más «quejumbrosa» y descendente, y se apoya en terceras paralelas y ostinatos de guitarra que imitan el diálogo arpa-guitarra del huayno. Guitarra eléctrica con efectos (delay, reverb o wah-wah) que imita los fraseos andinos; sintetizadores y teclados muy marcados.",
-        inferred: None,
+        inferred: Some(
+            "Sin compás en la descripción. En tu grabación «chicha.m4a» se midió 6/8 con claridad (pulso ≈98 negras con puntillo por minuto); está en su plantilla de referencia.",
+        ),
         melodic: &[
             MelodicTrait::Pentatonic,
             MelodicTrait::Descending,
@@ -271,7 +273,7 @@ pub const GENRES: &[Genre] = &[
         base: &[],
         description: "Se mueve en escala diatónica (mayor o menor), con un ámbito acotado de una octava y un intervalo predominante de unísono y segunda mayor. Su contorno es ondulado, pausado y casi monótono.",
         inferred: Some(
-            "La familia andina y mestiza es inferida: la descripción habla solo de la melodía. Sin compás ni instrumentos indicados.",
+            "La familia andina y mestiza es inferida: la descripción habla solo de la melodía. Sin compás ni instrumentos indicados; en tu grabación «tonada.m4a» el compás más claro fue 3/4, pero por poco frente a 4/4 (dudoso).",
         ),
         melodic: &[
             MelodicTrait::Diatonic,
@@ -289,7 +291,9 @@ pub const GENRES: &[Genre] = &[
         lead: &["strings.electric_guitar", "keys.synth_lead"],
         base: &["percussion.drum_machine", "strings.electric_bass"],
         description: "Estilo creado por Ángel Guaraca que mezcla el canto tradicional kichwa y mestizo de la sierra con bases aceleradas de percusión electrónica, sanjuanito y cumbia chicha para baile continuo.",
-        inferred: None,
+        inferred: Some(
+            "Sin compás en la descripción. En tu grabación «ritmo_guaraca.m4a» 6/8 y 4/4 quedaron empatados (dudoso); su plantilla de referencia usa 6/8.",
+        ),
         melodic: &[],
     },
     Genre {

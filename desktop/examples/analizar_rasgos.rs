@@ -121,7 +121,7 @@ fn main() {
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .collect();
     files.sort();
-    let drafts = accordo_style::drafts::drafts();
+    let drafts = accordo_style::drafts::references();
     for path in files {
         let v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let name = path.file_stem().unwrap().to_string_lossy();
@@ -164,7 +164,7 @@ fn main() {
             harmony: &harm,
             seconds,
         };
-        let r = accordo_style::identify::identify(&layers, &drafts);
+        let r = accordo_style::identify::identify(&layers, drafts);
         for c in r.candidates.iter().take(4) {
             println!(
                 "  {:>3.0} %  {} ({}/{}) pulso {:.0} cobertura {:.0} %",
